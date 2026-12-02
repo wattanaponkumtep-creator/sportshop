@@ -18,6 +18,7 @@ import { Send, MessageCircle, MessageSquare, Phone, Copy, Check, Info, Wallet, S
 import { JOB_STATUS_LABEL } from "@/lib/constants";
 import type { JobStatus } from "@/lib/types/database";
 import { formatBaht, cn } from "@/lib/utils";
+import { buildBillItems, type BillLineInput } from "@/lib/jobs/billing";
 import { toast } from "@/components/ui/use-toast";
 
 const STATUS_MESSAGES: Partial<Record<JobStatus, string>> = {
@@ -78,6 +79,9 @@ export function NotifyCustomerDialog({
   customerShippingFee = 0,
   shipNoticeApplies = false,
   shopInfo,
+  lineItems = [],
+  quantity = 0,
+  goodsTotal = 0,
 }: {
   jobCode: string;
   jobLabel?: string | null;
@@ -92,6 +96,9 @@ export function NotifyCustomerDialog({
   customerShippingFee?: number;
   shipNoticeApplies?: boolean;
   shopInfo?: ShopInfo | null;
+  lineItems?: BillLineInput[];
+  quantity?: number;
+  goodsTotal?: number;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -153,6 +160,24 @@ export function NotifyCustomerDialog({
     if (!includePayment || !hasOutstanding) return "";
     const lines: string[] = [];
     lines.push("━━━━━━━━━━━━━━━━━━");
+
+    // รายละเอียดสินค้า: อะไร กี่ตัว เป็นเงินเท่าไหร่
+    const { items, total } = buildBillItems(lineItems, {
+      name: jobLabel || productType || "สินค้า",
+      quantity,
+      total: goodsTotal,
+    });
+    if (items.length > 0) {
+      lines.push("📋 รายการสินค้า:");
+      for (const it of items) {
+        const unitPart = it.unitPrice > 0 ? ` (${formatBaht(Math.round(it.unitPrice))}/ตัว)` : "";
+        lines.push(`• ${it.name} ×${it.quantity} ตัว = ${formatBaht(it.subtotal)}${unitPart}`);
+      }
+      if (customerShippingFee > 0) lines.push(`• ค่าจัดส่ง = ${formatBaht(customerShippingFee)}`);
+      lines.push(`รวม: ${formatBaht(total + (customerShippingFee > 0 ? customerShippingFee : 0))}`);
+      lines.push("");
+    }
+
     if (preset === "deposit" && paid === 0) {
       lines.push(`💰 ขอมัดจำ: ${formatBaht(requestedAmount)} (${depositPct}% จาก ${formatBaht(sale)})`);
     } else if (preset === "balance") {
@@ -177,7 +202,7 @@ export function NotifyCustomerDialog({
     lines.push("");
     lines.push("📩 หลังโอนกรุณาส่งสลิปกลับมาด้วยครับ");
     return lines.join("\n");
-  }, [includePayment, hasOutstanding, preset, paid, sale, requestedAmount, depositPct, shopInfo, shipNoticeApplies, customerShippingFee]);
+  }, [includePayment, hasOutstanding, preset, paid, sale, requestedAmount, depositPct, shopInfo, shipNoticeApplies, customerShippingFee, lineItems, quantity, goodsTotal, jobLabel, productType]);
 
   const defaultMessage = paymentBlock ? `${statusBlock}\n\n${paymentBlock}` : statusBlock;
 

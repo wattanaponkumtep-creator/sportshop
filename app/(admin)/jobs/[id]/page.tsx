@@ -179,6 +179,15 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             customerShippingFee={Number(job.customer_shipping_fee ?? 0)}
             shipNoticeApplies={shipNoticeApplies}
             shopInfo={shopInfo ? { shop_name: shopInfo.shop_name, bank_info: shopInfo.bank_info } : null}
+            lineItems={(lineItems ?? []).map((it) => ({
+              product_type: (it as { product_type: string | null }).product_type,
+              collar_type: (it as { collar_type: string | null }).collar_type,
+              description: (it as { description: string | null }).description,
+              quantity: (it as { quantity: number }).quantity,
+              unit_sale_price: Number((it as { unit_sale_price: number }).unit_sale_price),
+            }))}
+            quantity={Number(job.quantity ?? 0)}
+            goodsTotal={Number(job.sale_price ?? 0)}
           />
           <CopyTrackLink trackToken={job.track_token} />
           <ManualNotifyButton jobId={job.id} />
