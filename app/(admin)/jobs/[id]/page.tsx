@@ -90,6 +90,19 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     supabase.from("production_option_presets").select("label").order("created_at", { ascending: true }),
   ]);
 
+  // ค่า "แบบคอ" ที่เคยใช้ (รวมทุกงาน) — ใช้เป็นตัวช่วยกรอก + จำไว้ให้เลือกซ้ำ
+  const { data: collarRows } = await supabase
+    .from("job_line_items")
+    .select("collar_type")
+    .not("collar_type", "is", null);
+  const collarOptions = [
+    ...new Set(
+      ((collarRows ?? []) as { collar_type: string | null }[])
+        .map((r) => (r.collar_type ?? "").trim())
+        .filter((c) => c !== ""),
+    ),
+  ];
+
   const shopInfo = (shopInfoRows && shopInfoRows[0]) as {
     shop_name: string | null;
     phone: string | null;
@@ -287,6 +300,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             shippingCost={Number(job.shipping_cost ?? 0)}
             otherCost={Number(job.other_cost ?? 0)}
             factories={factories ?? []}
+            collarOptions={collarOptions}
           />
           <JobPayments
             jobId={job.id}
@@ -296,6 +310,13 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             customerName={customer?.name ?? ""}
             customerPhone={customer?.phone ?? null}
             customerChannels={customerChannels ?? []}
+            lineItems={(lineItems ?? []).map((it) => ({
+              product_type: (it as { product_type: string | null }).product_type,
+              collar_type: (it as { collar_type: string | null }).collar_type,
+              description: (it as { description: string | null }).description,
+              quantity: (it as { quantity: number }).quantity,
+              unit_sale_price: Number((it as { unit_sale_price: number }).unit_sale_price),
+            }))}
             shopInfo={shopInfo ?? null}
             salePrice={Number(job.sale_price) + Number(job.customer_shipping_fee ?? 0)}
             discount={Number(job.discount ?? 0)}

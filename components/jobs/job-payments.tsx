@@ -31,6 +31,14 @@ type PaymentShopInfo = {
   bank_info: string | null;
 };
 
+type BillLineItem = {
+  product_type: string | null;
+  collar_type: string | null;
+  description: string | null;
+  quantity: number;
+  unit_sale_price: number;
+};
+
 const TYPES: PaymentType[] = ["deposit", "full", "refund"];
 const MAX_SLIP_SIZE = 10 * 1024 * 1024;
 
@@ -42,6 +50,7 @@ export function JobPayments({
   customerName,
   customerPhone,
   customerChannels,
+  lineItems = [],
   shopInfo,
   salePrice,
   discount,
@@ -57,6 +66,7 @@ export function JobPayments({
   customerName: string;
   customerPhone: string | null;
   customerChannels: PaymentChannel[];
+  lineItems?: BillLineItem[];
   shopInfo: PaymentShopInfo | null;
   salePrice: number;
   discount: number;
@@ -118,6 +128,7 @@ export function JobPayments({
                 customerName={customerName}
                 phone={customerPhone}
                 channels={customerChannels}
+                lineItems={lineItems}
                 salePrice={netAmount}
                 totalPaid={paid}
                 shopInfo={shopInfo}

@@ -38,6 +38,14 @@ const PRESET_META: Record<Preset, { label: string; description: string }> = {
   custom: { label: "✏️ กำหนดเอง", description: "ระบุยอดเอง" },
 };
 
+type BillLineItem = {
+  product_type: string | null;
+  collar_type: string | null;
+  description: string | null;
+  quantity: number;
+  unit_sale_price: number;
+};
+
 type Props = {
   jobCode: string;
   jobLabel: string | null;
@@ -45,6 +53,7 @@ type Props = {
   customerName: string;
   phone: string | null;
   channels: Channel[];
+  lineItems?: BillLineItem[];
   salePrice: number;
   totalPaid: number;
   shopInfo: ShopInfo | null;
@@ -57,6 +66,7 @@ export function PaymentRequestDialog({
   customerName,
   phone,
   channels,
+  lineItems = [],
   salePrice,
   totalPaid,
   shopInfo,
@@ -89,9 +99,30 @@ export function PaymentRequestDialog({
     const lines: (string | null)[] = [
       `💰 แจ้งชำระเงิน — งาน ${jobCode}`,
       jobLabel ? `📦 ${jobLabel}` : null,
-      "",
-      `ยอดที่ขอเก็บ: ${formatBaht(requestedAmount)}`,
     ];
+
+    // รายละเอียดสินค้า: อะไร กี่ตัว เป็นเงินเท่าไหร่
+    const validItems = lineItems.filter((it) => (it.quantity ?? 0) > 0);
+    if (validItems.length > 0) {
+      lines.push("");
+      lines.push("📋 รายการสินค้า:");
+      let itemsSum = 0;
+      for (const it of validItems) {
+        const name =
+          [it.product_type, it.collar_type].filter((s) => s && s.trim()).join(" ") ||
+          (it.description ?? "").trim() ||
+          "รายการ";
+        const unit = Number(it.unit_sale_price || 0);
+        const sub = it.quantity * unit;
+        itemsSum += sub;
+        const unitPart = unit > 0 ? ` (${formatBaht(unit)}/ตัว)` : "";
+        lines.push(`• ${name} ×${it.quantity} ตัว = ${formatBaht(sub)}${unitPart}`);
+      }
+      lines.push(`รวมค่าสินค้า: ${formatBaht(itemsSum)}`);
+    }
+
+    lines.push("");
+    lines.push(`ยอดที่ขอเก็บ: ${formatBaht(requestedAmount)}`);
 
     if (preset === "deposit" && totalPaid === 0) {
       lines.push(`(มัดจำ ${depositPct}% จาก ${formatBaht(salePrice)})`);
@@ -116,7 +147,7 @@ export function PaymentRequestDialog({
     }
 
     return lines.filter((l) => l !== null).join("\n");
-  }, [jobCode, jobLabel, requestedAmount, preset, totalPaid, salePrice, depositPct, shopInfo, trackUrl]);
+  }, [jobCode, jobLabel, lineItems, requestedAmount, preset, totalPaid, salePrice, depositPct, shopInfo, trackUrl]);
 
   const [message, setMessage] = useState(defaultMessage);
 

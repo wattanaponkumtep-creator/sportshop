@@ -42,13 +42,17 @@ export function LineItemsEditor({
   shippingCost,
   otherCost,
   factories,
+  collarOptions = [],
 }: {
   jobId: string;
   initialItems: JobLineItem[];
   shippingCost: number;
   otherCost: number;
   factories: { id: string; name: string }[];
+  collarOptions?: string[];
 }) {
+  // รายการแบบคอให้เลือก = แบบมาตรฐาน + ที่เคยพิมพ์ไว้ (จำไว้ใช้ซ้ำ)
+  const collarSuggestions = [...new Set([...COLLAR_TYPES.filter((c) => c !== "ไม่ระบุ"), ...collarOptions])];
   const [rows, setRows] = useState<Row[]>(
     initialItems.length > 0
       ? initialItems.map((it) => ({
@@ -113,6 +117,12 @@ export function LineItemsEditor({
 
   return (
     <div className="space-y-4">
+      {/* รายการแบบคอให้ช่วยกรอก (มาตรฐาน + ที่เคยใช้) */}
+      <datalist id="collar-type-options">
+        {collarSuggestions.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="inline-flex items-center gap-2">
@@ -153,13 +163,14 @@ export function LineItemsEditor({
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs">แบบคอ</Label>
-                    <Select value={row.collar_type} onValueChange={(v) => updateRow(idx, "collar_type", v)}>
-                      <SelectTrigger className="h-8"><SelectValue placeholder="เลือก" /></SelectTrigger>
-                      <SelectContent>
-                        {COLLAR_TYPES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                    <Label className="text-xs">แบบคอ (พิมพ์เองได้)</Label>
+                    <Input
+                      value={row.collar_type}
+                      onChange={(e) => updateRow(idx, "collar_type", e.target.value)}
+                      list="collar-type-options"
+                      placeholder="เช่น คอกลม, คอปกจีน..."
+                      className="h-8 text-xs"
+                    />
                   </div>
                 </div>
 
