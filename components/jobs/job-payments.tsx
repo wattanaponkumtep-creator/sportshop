@@ -51,6 +51,8 @@ export function JobPayments({
   customerPhone,
   customerChannels,
   lineItems = [],
+  quantity = 0,
+  productType,
   shopInfo,
   salePrice,
   discount,
@@ -67,6 +69,8 @@ export function JobPayments({
   customerPhone: string | null;
   customerChannels: PaymentChannel[];
   lineItems?: BillLineItem[];
+  quantity?: number;
+  productType?: string | null;
   shopInfo: PaymentShopInfo | null;
   salePrice: number;
   discount: number;
@@ -129,6 +133,8 @@ export function JobPayments({
                 phone={customerPhone}
                 channels={customerChannels}
                 lineItems={lineItems}
+                quantity={quantity}
+                productType={productType}
                 salePrice={netAmount}
                 totalPaid={paid}
                 shopInfo={shopInfo}

@@ -317,6 +317,8 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
               quantity: (it as { quantity: number }).quantity,
               unit_sale_price: Number((it as { unit_sale_price: number }).unit_sale_price),
             }))}
+            quantity={Number(job.quantity ?? 0)}
+            productType={job.job_label || job.product_type}
             shopInfo={shopInfo ?? null}
             salePrice={Number(job.sale_price) + Number(job.customer_shipping_fee ?? 0)}
             discount={Number(job.discount ?? 0)}

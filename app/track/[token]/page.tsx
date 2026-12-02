@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { Shirt, Package, Truck, ImageIcon, Ruler, ExternalLink, Palette, Printer, Scissors, Factory, ClipboardCheck } from "lucide-react";
+import { Shirt, Package, Truck, ImageIcon, Ruler, ExternalLink, Palette, Printer, Scissors, Factory, ClipboardCheck, Wallet } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/server";
 import { r2PublicUrl } from "@/lib/storage/r2";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { JOB_STATUS_COLOR, JOB_STATUS_LABEL, MOCKUP_STATUS_COLOR, MOCKUP_STATUS_LABEL, SHIPMENT_STATUS_LABEL } from "@/lib/constants";
 import type { JobStatus, MockupStatus } from "@/lib/types/database";
-import { cn, formatDateTH } from "@/lib/utils";
+import { cn, formatDateTH, formatBaht } from "@/lib/utils";
+import { buildBillItems } from "@/lib/jobs/billing";
 import { WorkflowStepper } from "@/components/jobs/workflow-stepper";
 import { CustomerCommentForm } from "@/components/track/customer-comment-form";
 
@@ -53,9 +54,43 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
   if (error || !data) notFound();
   const job = data as unknown as TrackingPayload;
 
-  // ลิงก์ใบงาน Google Sheet (ถ้าร้านผูกไว้)
-  const { data: jobRow } = await supabase.from("jobs").select("sheet_url").eq("id", job.job_id).maybeSingle();
-  const sheetUrl = (jobRow?.sheet_url as string | null) ?? null;
+  // ข้อมูลเพิ่มเติม: ลิงก์ใบงาน + ราคา/การเงิน + รายการสินค้า + การชำระ
+  const [{ data: jobRow }, { data: lineRows }, { data: payRows }] = await Promise.all([
+    supabase
+      .from("jobs")
+      .select("sheet_url, sale_price, customer_shipping_fee, discount, quantity, job_label, product_type")
+      .eq("id", job.job_id)
+      .maybeSingle(),
+    supabase
+      .from("job_line_items")
+      .select("product_type, collar_type, description, quantity, unit_sale_price")
+      .eq("job_id", job.job_id)
+      .order("position"),
+    supabase.from("payments").select("type, amount").eq("job_id", job.job_id),
+  ]);
+  const jr = (jobRow ?? {}) as {
+    sheet_url?: string | null; sale_price?: number; customer_shipping_fee?: number;
+    discount?: number; quantity?: number; job_label?: string | null; product_type?: string | null;
+  };
+  const sheetUrl = jr.sheet_url ?? null;
+
+  // สรุปการเงินสำหรับลูกค้า
+  const grossPrice = Number(jr.sale_price ?? 0) + Number(jr.customer_shipping_fee ?? 0);
+  const discountAmt = Number(jr.discount ?? 0);
+  const netPrice = Math.max(0, grossPrice - discountAmt);
+  const paidAmt = ((payRows ?? []) as { type: string; amount: number }[]).reduce(
+    (s, p) => (p.type === "refund" ? s - Number(p.amount) : s + Number(p.amount)),
+    0,
+  );
+  const outstandingAmt = netPrice - paidAmt;
+  const { items: billItems } = buildBillItems(
+    (lineRows ?? []) as {
+      product_type: string | null; collar_type: string | null; description: string | null; quantity: number; unit_sale_price: number;
+    }[],
+    { name: jr.job_label || jr.product_type || "สินค้า", quantity: Number(jr.quantity ?? 0), total: Number(jr.sale_price ?? 0) },
+  );
+  const shippingFee = Number(jr.customer_shipping_fee ?? 0);
+  const hasBilling = netPrice > 0 || billItems.length > 0;
 
   // รูป mockup → URL สาธารณะ R2
   const mockupSignedUrls: string[] = (job.latest_mockup?.storage_paths ?? []).map((path) => r2PublicUrl(path));
@@ -110,6 +145,68 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
                   <ExternalLink className="h-4 w-4" /> เปิดใบงานเช็กรายชื่อ
                 </a>
               </Button>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* ราคา & การชำระเงิน */}
+        {hasBilling && (
+          <Card>
+            <CardContent className="p-5">
+              <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
+                <Wallet className="h-4 w-4 text-emerald-400" /> ราคา & การชำระเงิน
+              </div>
+
+              {billItems.length > 0 && (
+                <div className="space-y-1.5">
+                  {billItems.map((it, i) => (
+                    <div key={i} className="flex justify-between gap-3 text-sm">
+                      <span className="text-muted-foreground">
+                        {it.name} ×{it.quantity}
+                        {it.unitPrice > 0 && (
+                          <span className="text-xs"> (฿{Math.round(it.unitPrice).toLocaleString()}/ตัว)</span>
+                        )}
+                      </span>
+                      <span className="font-medium tabular-nums">{formatBaht(Math.round(it.subtotal))}</span>
+                    </div>
+                  ))}
+                  {shippingFee > 0 && (
+                    <div className="flex justify-between gap-3 text-sm">
+                      <span className="text-muted-foreground">ค่าจัดส่ง</span>
+                      <span className="font-medium tabular-nums">{formatBaht(shippingFee)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className={cn("space-y-1.5 text-sm", billItems.length > 0 && "mt-2 border-t border-border pt-2")}>
+                {discountAmt > 0 && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">ส่วนลด</span>
+                    <span className="font-medium tabular-nums text-rose-400">-{formatBaht(discountAmt)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-3 font-semibold">
+                  <span>ยอดรวมทั้งหมด</span>
+                  <span className="tabular-nums">{formatBaht(netPrice)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">ชำระแล้ว</span>
+                  <span className="font-medium tabular-nums text-emerald-400">{formatBaht(paidAmt)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">คงเหลือ</span>
+                  <span className={cn("font-bold tabular-nums", outstandingAmt > 0 ? "text-amber-400" : "text-emerald-400")}>
+                    {formatBaht(Math.max(0, outstandingAmt))}
+                  </span>
+                </div>
+              </div>
+
+              {outstandingAmt <= 0 && paidAmt > 0 && (
+                <div className="mt-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 text-center text-xs text-emerald-300">
+                  ✓ ชำระครบแล้ว ขอบคุณครับ
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

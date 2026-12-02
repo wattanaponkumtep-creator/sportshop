@@ -3,6 +3,7 @@ import { r2PublicUrl } from "@/lib/storage/r2";
 import { formatThaiFullDate } from "@/lib/utils";
 import { ConfirmForm } from "@/components/confirm/confirm-form";
 import { CheckCircle2, Shirt, Package, ExternalLink } from "lucide-react";
+import { buildBillItems } from "@/lib/jobs/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,11 @@ export default async function ConfirmOrderPage({ params }: { params: Promise<{ t
     );
   }
 
-  const [{ data: items }, { data: mockups }, { data: shopRows }] = await Promise.all([
+  const [{ data: items }, { data: mockups }, { data: shopRows }, { data: lineRows }] = await Promise.all([
     supabase.from("job_items").select("*").eq("job_id", job.id).order("position"),
     supabase.from("mockups").select("status, storage_paths").eq("job_id", job.id).order("version", { ascending: false }),
     supabase.from("shop_info").select("shop_name").limit(1),
+    supabase.from("job_line_items").select("product_type, collar_type, description, quantity, unit_sale_price").eq("job_id", job.id).order("position"),
   ]);
 
   const shopName = shopRows?.[0]?.shop_name ?? "SportShop";
@@ -56,6 +58,15 @@ export default async function ConfirmOrderPage({ params }: { params: Promise<{ t
   const price = Number(job.sale_price || 0) + Number(job.customer_shipping_fee || 0);
   const options = (job.production_options ?? []) as string[];
   const confirmed = !!job.order_confirmed_at;
+
+  // รายการสินค้า + ราคา (ใช้ line items ถ้ามี ไม่งั้น fallback เป็นทั้งออเดอร์)
+  const { items: billItems } = buildBillItems(
+    (lineRows ?? []) as {
+      product_type: string | null; collar_type: string | null; description: string | null; quantity: number; unit_sale_price: number;
+    }[],
+    { name: job.job_label || job.product_type || "สินค้า", quantity: totalQty, total: Number(job.sale_price || 0) },
+  );
+  const shippingFee = Number(job.customer_shipping_fee || 0);
 
   return (
     <main className="min-h-screen bg-background px-4 py-6">
@@ -103,8 +114,35 @@ export default async function ConfirmOrderPage({ params }: { params: Promise<{ t
             )}
             {options.length > 0 && <Row label="ออปชั่น" value={options.join(", ")} />}
             {job.due_date && <Row label="กำหนดใช้งาน" value={formatThaiFullDate(job.due_date)} />}
-            <Row label="ยอดรวม" value={`฿${price.toLocaleString()}`} strong />
           </dl>
+
+          {/* รายการสินค้า + ราคา */}
+          {billItems.length > 0 && (
+            <div className="mt-3 space-y-1.5 border-t border-border pt-3">
+              <div className="text-xs font-semibold text-muted-foreground">💰 รายการสินค้า & ราคา</div>
+              {billItems.map((it, i) => (
+                <div key={i} className="flex justify-between gap-3 text-sm">
+                  <span className="text-muted-foreground">
+                    {it.name} ×{it.quantity}
+                    {it.unitPrice > 0 && (
+                      <span className="text-xs"> (฿{Math.round(it.unitPrice).toLocaleString()}/ตัว)</span>
+                    )}
+                  </span>
+                  <span className="font-medium tabular-nums">฿{Math.round(it.subtotal).toLocaleString()}</span>
+                </div>
+              ))}
+              {shippingFee > 0 && (
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-muted-foreground">ค่าจัดส่ง</span>
+                  <span className="font-medium tabular-nums">฿{shippingFee.toLocaleString()}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-3 border-t border-border pt-1.5 text-sm font-semibold">
+                <span>ยอดรวมทั้งหมด</span>
+                <span className="tabular-nums">฿{price.toLocaleString()}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Roster */}

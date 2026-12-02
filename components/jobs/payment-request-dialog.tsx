@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Send, MessageCircle, MessageSquare, Phone, Copy, Check, Wallet, Info, ChevronDown } from "lucide-react";
 import { formatBaht } from "@/lib/utils";
+import { buildBillItems } from "@/lib/jobs/billing";
 import { toast } from "@/components/ui/use-toast";
 
 type Channel = {
@@ -54,6 +55,8 @@ type Props = {
   phone: string | null;
   channels: Channel[];
   lineItems?: BillLineItem[];
+  quantity?: number;
+  productType?: string | null;
   salePrice: number;
   totalPaid: number;
   shopInfo: ShopInfo | null;
@@ -67,6 +70,8 @@ export function PaymentRequestDialog({
   phone,
   channels,
   lineItems = [],
+  quantity = 0,
+  productType,
   salePrice,
   totalPaid,
   shopInfo,
@@ -101,24 +106,20 @@ export function PaymentRequestDialog({
       jobLabel ? `📦 ${jobLabel}` : null,
     ];
 
-    // รายละเอียดสินค้า: อะไร กี่ตัว เป็นเงินเท่าไหร่
-    const validItems = lineItems.filter((it) => (it.quantity ?? 0) > 0);
-    if (validItems.length > 0) {
+    // รายละเอียดสินค้า: อะไร กี่ตัว เป็นเงินเท่าไหร่ (มี fallback เมื่อไม่มี Line Items)
+    const { items, total } = buildBillItems(lineItems, {
+      name: jobLabel || productType || "สินค้า",
+      quantity,
+      total: salePrice,
+    });
+    if (items.length > 0) {
       lines.push("");
       lines.push("📋 รายการสินค้า:");
-      let itemsSum = 0;
-      for (const it of validItems) {
-        const name =
-          [it.product_type, it.collar_type].filter((s) => s && s.trim()).join(" ") ||
-          (it.description ?? "").trim() ||
-          "รายการ";
-        const unit = Number(it.unit_sale_price || 0);
-        const sub = it.quantity * unit;
-        itemsSum += sub;
-        const unitPart = unit > 0 ? ` (${formatBaht(unit)}/ตัว)` : "";
-        lines.push(`• ${name} ×${it.quantity} ตัว = ${formatBaht(sub)}${unitPart}`);
+      for (const it of items) {
+        const unitPart = it.unitPrice > 0 ? ` (${formatBaht(Math.round(it.unitPrice))}/ตัว)` : "";
+        lines.push(`• ${it.name} ×${it.quantity} ตัว = ${formatBaht(it.subtotal)}${unitPart}`);
       }
-      lines.push(`รวมค่าสินค้า: ${formatBaht(itemsSum)}`);
+      lines.push(`รวมค่าสินค้า: ${formatBaht(total)}`);
     }
 
     lines.push("");
@@ -147,7 +148,7 @@ export function PaymentRequestDialog({
     }
 
     return lines.filter((l) => l !== null).join("\n");
-  }, [jobCode, jobLabel, lineItems, requestedAmount, preset, totalPaid, salePrice, depositPct, shopInfo, trackUrl]);
+  }, [jobCode, jobLabel, lineItems, quantity, productType, requestedAmount, preset, totalPaid, salePrice, depositPct, shopInfo, trackUrl]);
 
   const [message, setMessage] = useState(defaultMessage);
 
