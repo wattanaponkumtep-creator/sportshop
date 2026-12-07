@@ -1,23 +1,19 @@
 "use client";
-import { useState, useRef, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Trash2, Receipt, Upload, ExternalLink, Wallet, TrendingUp, TrendingDown } from "lucide-react";
+import { Plus, Trash2, Pencil, Receipt, ExternalLink, Wallet, TrendingUp, TrendingDown } from "lucide-react";
 import { PAYMENT_TYPE_LABEL } from "@/lib/constants";
 import { formatBaht, formatDateTH, cn } from "@/lib/utils";
 import { toast } from "@/components/ui/use-toast";
-import { addPayment, deletePayment, createSignedSlipUrl } from "@/app/(admin)/jobs/payment-actions";
-import { uploadToR2 } from "@/lib/storage/upload-client";
+import { deletePayment, createSignedSlipUrl } from "@/app/(admin)/jobs/payment-actions";
+import { netAmount, paidAmount, paymentStatus } from "@/lib/jobs/payment-status";
 import { PaymentRequestDialog } from "./payment-request-dialog";
+import { RecordPaymentDialog, type ExistingPayment } from "./record-payment-dialog";
 import { DiscountEditor } from "./discount-editor";
-import type { Payment, PaymentType } from "@/lib/types/database";
+import type { Payment } from "@/lib/types/database";
 
 type PaymentChannel = {
   channel_type: string;
@@ -38,9 +34,6 @@ type BillLineItem = {
   quantity: number;
   unit_sale_price: number;
 };
-
-const TYPES: PaymentType[] = ["deposit", "full", "refund"];
-const MAX_SLIP_SIZE = 10 * 1024 * 1024;
 
 export function JobPayments({
   jobId,
@@ -80,23 +73,20 @@ export function JobPayments({
   payments: Payment[];
 }) {
   const router = useRouter();
-  const [adding, setAdding] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [editing, setEditing] = useState<ExistingPayment | null>(null);
   const [, startTransition] = useTransition();
 
-  const paid = payments.reduce((sum, p) => {
-    if (p.type === "refund") return sum - Number(p.amount);
-    return sum + Number(p.amount);
-  }, 0);
-  const netAmount = Math.max(0, Number(salePrice) - Number(discount));
-  const outstanding = netAmount - paid;
+  // salePrice ที่ส่งเข้ามารวมค่าส่งลูกค้าแล้ว → ใช้ helper กลาง (customer_shipping_fee = 0 กันบวกซ้ำ)
+  const netAmountValue = netAmount({ sale_price: salePrice, discount, customer_shipping_fee: 0 });
+  const paid = paidAmount(payments);
+  const outstanding = Math.max(0, netAmountValue - paid);
+  const status = paymentStatus(netAmountValue, paid);
 
   // Profit = ราคาสุทธิ - ต้นทุน - ค่าส่ง - ค่าอื่น
   const totalCost = Number(cost) + Number(shippingCost) + Number(otherCost);
-  const profit = netAmount - totalCost;
-  const margin = netAmount > 0 ? (profit / netAmount) * 100 : 0;
-
-  const status =
-    outstanding <= 0 && paid > 0 ? "paid" : paid > 0 ? "partial" : "unpaid";
+  const profit = netAmountValue - totalCost;
+  const margin = netAmountValue > 0 ? (profit / netAmountValue) * 100 : 0;
 
   async function handleViewSlip(slipPath: string) {
     const result = await createSignedSlipUrl(slipPath);
@@ -114,6 +104,16 @@ export function JobPayments({
       }
     });
   }
+
+  const dialogJob = {
+    id: jobId,
+    jobCode,
+    jobLabel,
+    customerName,
+    net: netAmountValue,
+    paid,
+    factoryCost: Number(cost),
+  };
 
   return (
     <div className="space-y-4">
@@ -135,7 +135,7 @@ export function JobPayments({
                 lineItems={lineItems}
                 quantity={quantity}
                 productType={productType}
-                salePrice={netAmount}
+                salePrice={netAmountValue}
                 totalPaid={paid}
                 factoryCost={Number(cost)}
                 shopInfo={shopInfo}
@@ -155,7 +155,7 @@ export function JobPayments({
             )}
             <SummaryItem
               label={discount > 0 ? "ราคาสุทธิ" : "ชำระแล้ว"}
-              value={discount > 0 ? formatBaht(netAmount) : formatBaht(paid)}
+              value={discount > 0 ? formatBaht(netAmountValue) : formatBaht(paid)}
               accent={discount > 0 ? "text-foreground" : "text-emerald-400"}
             />
             <SummaryItem
@@ -177,7 +177,7 @@ export function JobPayments({
 
       {/* Profit summary — admin view */}
       <ProfitCard
-        netAmount={netAmount}
+        netAmount={netAmountValue}
         cost={Number(cost)}
         shippingCost={Number(shippingCost)}
         otherCost={Number(otherCost)}
@@ -189,8 +189,8 @@ export function JobPayments({
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>รายการชำระ ({payments.length})</CardTitle>
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus className="h-4 w-4" /> เพิ่มการชำระ
+          <Button size="sm" onClick={() => setRecording(true)}>
+            <Plus className="h-4 w-4" /> บันทึกรับเงิน
           </Button>
         </CardHeader>
         <CardContent>
@@ -236,6 +236,22 @@ export function JobPayments({
                         <ExternalLink className="h-4 w-4" />
                       </Button>
                     )}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() =>
+                        setEditing({
+                          id: p.id,
+                          amount: Number(p.amount),
+                          paid_at: p.paid_at,
+                          note: p.note,
+                          is_refund: p.type === "refund",
+                          slip_path: p.slip_path,
+                        })
+                      }
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
                     <Button variant="ghost" size="icon" onClick={() => handleDelete(p.id)}>
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
@@ -247,16 +263,24 @@ export function JobPayments({
         </CardContent>
       </Card>
 
-      <AddPaymentDialog
-        jobId={jobId}
-        netAmount={netAmount}
-        paid={paid}
-        outstanding={outstanding}
-        factoryCost={Number(cost)}
-        open={adding}
-        onClose={() => setAdding(false)}
+      {/* บันทึกรับเงินใหม่ */}
+      <RecordPaymentDialog
+        job={dialogJob}
+        open={recording}
+        onOpenChange={setRecording}
         onSaved={() => router.refresh()}
       />
+
+      {/* แก้ไขรายการ */}
+      {editing && (
+        <RecordPaymentDialog
+          job={dialogJob}
+          payment={editing}
+          open={!!editing}
+          onOpenChange={(o) => { if (!o) setEditing(null); }}
+          onSaved={() => { setEditing(null); router.refresh(); }}
+        />
+      )}
     </div>
   );
 }
@@ -380,222 +404,5 @@ function ProfitCard({
         )}
       </CardContent>
     </Card>
-  );
-}
-
-function AddPaymentDialog({
-  jobId,
-  netAmount,
-  paid,
-  outstanding,
-  factoryCost,
-  open,
-  onClose,
-  onSaved,
-}: {
-  jobId: string;
-  netAmount: number;
-  paid: number;
-  outstanding: number;
-  factoryCost: number;
-  open: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [type, setType] = useState<PaymentType>(outstanding > 0 ? "deposit" : "full");
-  const [amount, setAmount] = useState(outstanding > 0 ? outstanding.toString() : "");
-
-  // มัดจำที่ครอบค่าโรงงาน (กันต้องควักเงินเองจ่ายโรงงาน)
-  const coverPct = netAmount > 0 && factoryCost > 0 ? Math.min(100, Math.ceil((factoryCost / netAmount) * 100)) : 0;
-  const coverAmount = Math.round((netAmount * coverPct) / 100);
-
-  // Quick-fill presets
-  function fillDeposit(pct: number) {
-    // มัดจำ = % ของราคาเต็ม (สุทธิ) — ปัดเป็นจำนวนเต็มบาท
-    const value = Math.round((netAmount * pct) / 100);
-    setType("deposit");
-    setAmount(value.toString());
-  }
-  function fillCover() {
-    setType("deposit");
-    setAmount(coverAmount.toString());
-  }
-  function fillFull() {
-    // ชำระเต็ม = จ่ายส่วนที่ค้างทั้งหมด
-    setType(paid > 0 ? "full" : "full");
-    setAmount(Math.max(0, outstanding).toString());
-  }
-  const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 16));
-  const [note, setNote] = useState("");
-  const [slipFile, setSlipFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  function reset() {
-    setType("deposit");
-    setAmount("");
-    setPaidAt(new Date().toISOString().slice(0, 16));
-    setNote("");
-    setSlipFile(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }
-
-  async function handleSubmit() {
-    if (!amount || Number(amount) <= 0) {
-      toast({ title: "กรุณาใส่จำนวนเงิน", variant: "destructive" });
-      return;
-    }
-
-    let slipPath: string | null = null;
-
-    if (slipFile) {
-      if (slipFile.size > MAX_SLIP_SIZE) {
-        toast({ title: "สลิปใหญ่เกิน 10MB", variant: "destructive" });
-        return;
-      }
-      setUploading(true);
-      const ext = slipFile.name.split(".").pop() ?? "jpg";
-      slipPath = `${jobId}/slips/${Date.now()}.${ext}`;
-      const up = await uploadToR2(slipPath, slipFile);
-      setUploading(false);
-      if (!up.ok) {
-        toast({ title: "อัปโหลดสลิปไม่สำเร็จ", description: up.error, variant: "destructive" });
-        return;
-      }
-    }
-
-    startTransition(async () => {
-      const result = await addPayment(jobId, {
-        type,
-        amount: Number(amount),
-        paid_at: new Date(paidAt).toISOString(),
-        slip_path: slipPath,
-        note,
-      });
-      if (result.ok) {
-        toast({ title: "บันทึกการชำระแล้ว" });
-        reset();
-        onClose();
-        onSaved();
-      } else {
-        toast({ title: "บันทึกไม่สำเร็จ", description: result.error, variant: "destructive" });
-      }
-    });
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { reset(); onClose(); } }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>เพิ่มการชำระเงิน</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4">
-          {/* Quick calc */}
-          <div className="rounded-md border border-border bg-muted/30 p-3">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">ราคาเต็ม (สุทธิ)</span>
-              <span className="font-mono font-semibold">{formatBaht(netAmount)}</span>
-            </div>
-            {paid > 0 && (
-              <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">ชำระแล้ว / คงเหลือ</span>
-                <span className="font-mono">
-                  <span className="text-emerald-400">{formatBaht(paid)}</span>
-                  {" / "}
-                  <span className="text-amber-400">{formatBaht(outstanding)}</span>
-                </span>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-              <Button type="button" size="sm" variant="outline" onClick={() => fillDeposit(30)}>
-                มัดจำ 30%
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => fillDeposit(50)}>
-                มัดจำ 50%
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => fillDeposit(70)}>
-                มัดจำ 70%
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={fillFull}
-                className="bg-emerald-600 text-white hover:bg-emerald-500"
-              >
-                {paid > 0 ? "จ่ายส่วนที่เหลือ" : "ชำระเต็มจำนวน"}
-              </Button>
-            </div>
-            {coverPct > 0 && (
-              <button
-                type="button"
-                onClick={fillCover}
-                className="mt-2 flex w-full items-center justify-between gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-200 transition hover:border-amber-400"
-              >
-                <span>📦 มัดจำครอบค่าโรงงาน ({coverPct}%)</span>
-                <span className="font-mono font-bold tabular-nums">{formatBaht(coverAmount)}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label>ประเภท</Label>
-              <Select value={type} onValueChange={(v: PaymentType) => setType(v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {TYPES.map((t) => <SelectItem key={t} value={t}>{PAYMENT_TYPE_LABEL[t]}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>จำนวนเงิน (บาท) *</Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="0.00"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label>วันที่/เวลาชำระ</Label>
-            <Input type="datetime-local" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
-          </div>
-
-          <div className="space-y-2">
-            <Label>แนบสลิป (เลือกไฟล์ภาพ/PDF — สูงสุด 10MB)</Label>
-            <div
-              className="flex cursor-pointer items-center justify-center gap-2 rounded-md border-2 border-dashed border-border bg-card/40 p-4 text-sm text-muted-foreground hover:border-primary/50"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload className="h-4 w-4" />
-              {slipFile ? slipFile.name : "คลิกเพื่อเลือกไฟล์ (Optional)"}
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,application/pdf"
-              className="hidden"
-              onChange={(e) => setSlipFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label>หมายเหตุ</Label>
-            <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="เช่น โอนผ่าน SCB, มัดจำ 50%" />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => { reset(); onClose(); }}>ยกเลิก</Button>
-          <Button onClick={handleSubmit} disabled={isPending || uploading || !amount}>
-            {uploading ? "อัปโหลดสลิป..." : isPending ? "บันทึก..." : "บันทึก"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -8,12 +8,14 @@ import { JOB_STATUS_COLOR, JOB_STATUS_LABEL, PRIORITY_COLOR, PRIORITY_LABEL } fr
 import { formatBaht, formatDateTH } from "@/lib/utils";
 import { Plus, Calendar, AlertTriangle } from "lucide-react";
 import { JobsFilterBar } from "@/components/jobs/jobs-filter-bar";
+import { PaymentStatusChip } from "@/components/jobs/payment-status-chip";
+import { netAmount, paymentStatus, type PayStatus } from "@/lib/jobs/payment-status";
 import type { JobStatus, PriorityLevel } from "@/lib/types/database";
 
 export const dynamic = "force-dynamic";
 
 const JOB_LIST_SELECT =
-  "id, job_code, status, priority, quantity, sale_price, discount, cost, shipping_cost, other_cost, due_date, created_at, product_type, customer_id, factory_id, customers(name)";
+  "id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, cost, shipping_cost, other_cost, due_date, created_at, product_type, customer_id, factory_id, customers(name)";
 
 // คำนวณกำไรต่องาน: (ยอดขาย − ส่วนลด) − (ต้นทุนโรงงาน + ค่าส่ง + ค่าอื่น)
 function jobFinance(j: {
@@ -41,6 +43,7 @@ type SearchParams = {
   priority?: string;
   factory?: string;
   overdue?: string;
+  pay?: string;
 };
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -50,6 +53,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const priority = sp.priority ?? "all";
   const factory = sp.factory ?? "all";
   const overdue = sp.overdue === "true";
+  const pay = ["unpaid", "partial", "paid"].includes(sp.pay ?? "") ? sp.pay! : "all";
 
   const supabase = await createClient();
 
@@ -80,16 +84,13 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   let jobs = jobsData ?? [];
 
   // Client-side filter by customer name if `q` was provided
-  // (Supabase nested filter on customers(name) requires more complex setup)
   if (q && jobs.length > 0) {
-    // Fetch customers matching q and merge with jobs
     const { data: matched } = await supabase
       .from("customers")
       .select("id")
       .ilike("name", `%${q}%`);
     const matchedIds = new Set((matched ?? []).map((c) => c.id as string));
 
-    // Include both: jobs that already matched (by code/product), and jobs whose customer name matches q
     const allJobs = await supabase
       .from("jobs")
       .select(JOB_LIST_SELECT)
@@ -98,7 +99,6 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       .limit(500);
 
     const customerMatchJobs = allJobs.data ?? [];
-    // Merge unique
     const seen = new Set(jobs.map((j) => j.id as string));
     for (const j of customerMatchJobs) {
       if (!seen.has(j.id as string)) {
@@ -106,7 +106,6 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         seen.add(j.id as string);
       }
     }
-    // Re-apply filters that the new query didn't include
     if (status !== "all") jobs = jobs.filter((j) => j.status === status);
     if (priority !== "all") jobs = jobs.filter((j) => j.priority === priority);
     if (factory === "none") jobs = jobs.filter((j) => !j.factory_id);
@@ -115,6 +114,31 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       const today = new Date().toISOString().slice(0, 10);
       jobs = jobs.filter((j) => j.due_date && j.due_date < today && !["completed", "shipped", "cancelled"].includes(j.status as string));
     }
+  }
+
+  // ดึงเงินที่รับแล้วของงานที่แสดง → คำนวณสถานะเงิน
+  const jobIds = jobs.map((j) => j.id as string);
+  const paidByJob = new Map<string, number>();
+  if (jobIds.length > 0) {
+    const { data: pays } = await supabase.from("payments").select("job_id, type, amount").in("job_id", jobIds);
+    for (const p of (pays ?? []) as { job_id: string; type: string; amount: number }[]) {
+      paidByJob.set(p.job_id, (paidByJob.get(p.job_id) ?? 0) + (p.type === "refund" ? -Number(p.amount) : Number(p.amount)));
+    }
+  }
+
+  function payInfo(j: Record<string, unknown>) {
+    const net = netAmount(j as { sale_price?: number; discount?: number; customer_shipping_fee?: number });
+    const paid = paidByJob.get(j.id as string) ?? 0;
+    const remaining = Math.max(0, net - paid);
+    const cancelled = j.status === "cancelled";
+    const noPrice = net <= 0;
+    const st: PayStatus | "none" = cancelled || noPrice ? "none" : paymentStatus(net, paid);
+    return { net, paid, remaining, cancelled, noPrice, st };
+  }
+
+  // กรองตามสถานะเงิน (หลังคำนวณ)
+  if (pay !== "all") {
+    jobs = jobs.filter((j) => payInfo(j).st === pay);
   }
 
   const { data: factories } = await supabase.from("factories").select("id, name").order("name");
@@ -140,6 +164,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             defaultPriority={priority}
             defaultFactory={factory}
             defaultOverdue={overdue}
+            defaultPay={pay}
             factories={factories ?? []}
           />
         </CardContent>
@@ -148,7 +173,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       {jobs.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
-            {q || status !== "all" || priority !== "all" || overdue || factory !== "all" ? (
+            {q || status !== "all" || priority !== "all" || overdue || factory !== "all" || pay !== "all" ? (
               <>
                 <p className="text-muted-foreground">ไม่พบงานตามเงื่อนไขที่กรอง</p>
                 <Button asChild variant="outline" size="sm">
@@ -171,58 +196,68 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
               const cust = (j.customers as { name: string } | null)?.name ?? "-";
               const isOverdue = j.due_date && j.due_date < todayISO && !["completed", "shipped", "cancelled"].includes(j.status as string);
               const fin = jobFinance(j);
+              const pi = payInfo(j);
               return (
-                <Link key={j.id} href={`/jobs/${j.id}`}>
-                  <Card className={`transition hover:border-primary/50 ${isOverdue ? "border-destructive/40" : ""}`}>
-                    <CardContent className="space-y-2 p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono font-bold">{j.job_code}</span>
-                        <div className="flex items-center gap-1">
-                          {isOverdue && (
-                            <Badge variant="destructive" className="gap-0.5 text-[10px]">
-                              <AlertTriangle className="h-3 w-3" /> เลย
-                            </Badge>
-                          )}
-                          <Badge className={PRIORITY_COLOR[j.priority as PriorityLevel]}>{PRIORITY_LABEL[j.priority as PriorityLevel]}</Badge>
-                        </div>
-                      </div>
-                      <div className="text-sm">{cust}</div>
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge variant="outline" className={JOB_STATUS_COLOR[j.status as JobStatus]}>{JOB_STATUS_LABEL[j.status as JobStatus]}</Badge>
-                        <span className="text-sm font-semibold tabular-nums">{formatBaht(fin.net)}</span>
-                      </div>
-                      {/* ต้นทุน + กำไร */}
-                      <div className="flex items-center justify-between rounded-md bg-card/60 px-2 py-1.5 text-xs">
-                        <span className="text-muted-foreground">
-                          ต้นทุน <span className="font-mono tabular-nums text-rose-400">{fin.hasCost ? formatBaht(fin.totalCost) : "—"}</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <span className="text-muted-foreground">กำไร</span>
-                          {fin.hasCost ? (
-                            <>
-                              <span className={`font-mono font-semibold tabular-nums ${fin.profit >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                                {fin.profit < 0 ? "-" : ""}{formatBaht(Math.abs(fin.profit))}
-                              </span>
-                              <span className={`tabular-nums ${fin.margin >= 20 ? "text-emerald-400" : fin.margin >= 0 ? "text-amber-400" : "text-rose-400"}`}>
-                                ({fin.margin.toFixed(0)}%)
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground">ยังไม่ใส่ต้นทุน</span>
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-xs text-muted-foreground">
-                        <span>{j.quantity} ตัว</span>
-                        {j.due_date && (
-                          <span className={`inline-flex items-center gap-1 ${isOverdue ? "text-destructive" : ""}`}>
-                            <Calendar className="h-3 w-3" /> {formatDateTH(j.due_date, "d MMM yy")}
-                          </span>
+                <Card key={j.id} className={`relative transition hover:border-primary/50 ${isOverdue ? "border-destructive/40" : ""}`}>
+                  <Link href={`/jobs/${j.id}`} className="absolute inset-0 z-0" aria-label={j.job_code as string} />
+                  <CardContent className="pointer-events-none relative space-y-2 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold">{j.job_code}</span>
+                      <div className="flex items-center gap-1">
+                        {isOverdue && (
+                          <Badge variant="destructive" className="gap-0.5 text-[10px]">
+                            <AlertTriangle className="h-3 w-3" /> เลย
+                          </Badge>
                         )}
+                        <Badge className={PRIORITY_COLOR[j.priority as PriorityLevel]}>{PRIORITY_LABEL[j.priority as PriorityLevel]}</Badge>
                       </div>
-                    </CardContent>
-                  </Card>
-                </Link>
+                    </div>
+                    <div className="text-sm">{cust}</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="outline" className={JOB_STATUS_COLOR[j.status as JobStatus]}>{JOB_STATUS_LABEL[j.status as JobStatus]}</Badge>
+                      <span className="text-sm font-semibold tabular-nums">{formatBaht(fin.net)}</span>
+                    </div>
+                    {/* สถานะเงิน — กดบันทึกได้ */}
+                    <div className="pointer-events-auto relative z-10 flex items-center justify-between rounded-md bg-card/60 px-2 py-1.5">
+                      <span className="text-xs text-muted-foreground">การเงิน</span>
+                      <PaymentStatusChip
+                        job={{ id: j.id as string, jobCode: j.job_code as string, jobLabel: (j.job_label as string) ?? null, customerName: cust, net: pi.net, paid: pi.paid, factoryCost: Number(j.cost ?? 0) }}
+                        status={pi.st}
+                        remaining={pi.remaining}
+                        disabled={pi.cancelled || pi.noPrice}
+                      />
+                    </div>
+                    {/* ต้นทุน + กำไร */}
+                    <div className="flex items-center justify-between rounded-md bg-card/60 px-2 py-1.5 text-xs">
+                      <span className="text-muted-foreground">
+                        ต้นทุน <span className="font-mono tabular-nums text-rose-400">{fin.hasCost ? formatBaht(fin.totalCost) : "—"}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="text-muted-foreground">กำไร</span>
+                        {fin.hasCost ? (
+                          <>
+                            <span className={`font-mono font-semibold tabular-nums ${fin.profit >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                              {fin.profit < 0 ? "-" : ""}{formatBaht(Math.abs(fin.profit))}
+                            </span>
+                            <span className={`tabular-nums ${fin.margin >= 20 ? "text-emerald-400" : fin.margin >= 0 ? "text-amber-400" : "text-rose-400"}`}>
+                              ({fin.margin.toFixed(0)}%)
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">ยังไม่ใส่ต้นทุน</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-xs text-muted-foreground">
+                      <span>{j.quantity} ตัว</span>
+                      {j.due_date && (
+                        <span className={`inline-flex items-center gap-1 ${isOverdue ? "text-destructive" : ""}`}>
+                          <Calendar className="h-3 w-3" /> {formatDateTH(j.due_date, "d MMM yy")}
+                        </span>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
               );
             })}
           </div>
@@ -240,6 +275,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                       <TableHead>ความสำคัญ</TableHead>
                       <TableHead className="text-right">จำนวน</TableHead>
                       <TableHead className="text-right">ยอดขาย</TableHead>
+                      <TableHead>การเงิน</TableHead>
                       <TableHead className="text-right">ต้นทุน</TableHead>
                       <TableHead className="text-right">กำไร</TableHead>
                       <TableHead>กำหนดส่ง</TableHead>
@@ -249,12 +285,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                     {jobs.map((j) => {
                       const isOverdue = j.due_date && j.due_date < todayISO && !["completed", "shipped", "cancelled"].includes(j.status as string);
                       const fin = jobFinance(j);
+                      const pi = payInfo(j);
+                      const cust = (j.customers as { name: string } | null)?.name ?? "-";
                       return (
                         <TableRow key={j.id} className={isOverdue ? "bg-destructive/5" : ""}>
                           <TableCell>
                             <Link href={`/jobs/${j.id}`} className="font-mono font-medium hover:text-primary">{j.job_code}</Link>
                           </TableCell>
-                          <TableCell>{(j.customers as { name: string } | null)?.name ?? "-"}</TableCell>
+                          <TableCell>{cust}</TableCell>
                           <TableCell>
                             <Badge variant="outline" className={JOB_STATUS_COLOR[j.status as JobStatus]}>{JOB_STATUS_LABEL[j.status as JobStatus]}</Badge>
                           </TableCell>
@@ -263,6 +301,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{j.quantity}</TableCell>
                           <TableCell className="text-right tabular-nums">{formatBaht(fin.net)}</TableCell>
+                          <TableCell>
+                            <PaymentStatusChip
+                              job={{ id: j.id as string, jobCode: j.job_code as string, jobLabel: (j.job_label as string) ?? null, customerName: cust, net: pi.net, paid: pi.paid, factoryCost: Number(j.cost ?? 0) }}
+                              status={pi.st}
+                              remaining={pi.remaining}
+                              disabled={pi.cancelled || pi.noPrice}
+                            />
+                          </TableCell>
                           <TableCell className="text-right tabular-nums text-rose-400">
                             {fin.hasCost ? formatBaht(fin.totalCost) : <span className="text-muted-foreground">—</span>}
                           </TableCell>

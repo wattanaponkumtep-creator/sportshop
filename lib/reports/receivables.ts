@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { netAmount, paymentStatus } from "@/lib/jobs/payment-status";
 import type { JobStatus } from "@/lib/types/database";
 
 export type CollectStatus = "unpaid" | "partial" | "paid";
@@ -70,16 +71,13 @@ export async function getReceivables() {
   const paidList: ReceivableJob[] = [];
 
   for (const j of js) {
-    const net = Math.max(0, Number(j.sale_price ?? 0) - Number(j.discount ?? 0)) + Number(j.customer_shipping_fee ?? 0);
+    const net = netAmount(j);
     if (net <= 0) continue; // ไม่มียอด — ข้าม
     const paid = paidByJob.get(j.id) ?? 0;
     const remaining = Math.max(0, net - paid);
     const hasDeposit = (depositByJob.get(j.id) ?? 0) > 0;
 
-    let collect: CollectStatus;
-    if (paid <= 0) collect = "unpaid";
-    else if (paid < net) collect = "partial";
-    else collect = "paid";
+    const collect: CollectStatus = paymentStatus(net, paid);
 
     // จ่ายโรงงานแล้ว = ติ๊กจ่ายไว้เท่านั้น (ส่งของแล้วไม่ได้แปลว่าจ่ายโรงงานแล้ว)
     const factoryCost = Number(j.cost ?? 0);

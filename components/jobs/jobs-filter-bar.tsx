@@ -19,9 +19,16 @@ type Props = {
   defaultOverdue: boolean;
   factories: { id: string; name: string }[];
   defaultFactory: string;
+  defaultPay: string;
 };
 
-export function JobsFilterBar({ defaultQ, defaultStatus, defaultPriority, defaultOverdue, defaultFactory, factories }: Props) {
+const PAY_LABEL: Record<string, string> = {
+  unpaid: "ยังไม่จ่าย",
+  partial: "ค้างบางส่วน",
+  paid: "จ่ายครบ",
+};
+
+export function JobsFilterBar({ defaultQ, defaultStatus, defaultPriority, defaultOverdue, defaultFactory, defaultPay, factories }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -55,7 +62,7 @@ export function JobsFilterBar({ defaultQ, defaultStatus, defaultPriority, defaul
     startTransition(() => router.replace(pathname));
   }
 
-  const hasActiveFilter = defaultQ || defaultStatus !== "all" || defaultPriority !== "all" || defaultOverdue || defaultFactory !== "all";
+  const hasActiveFilter = defaultQ || defaultStatus !== "all" || defaultPriority !== "all" || defaultOverdue || defaultFactory !== "all" || defaultPay !== "all";
 
   return (
     <div className="space-y-3">
@@ -126,6 +133,16 @@ export function JobsFilterBar({ defaultQ, defaultStatus, defaultPriority, defaul
           </SelectContent>
         </Select>
 
+        <Select value={defaultPay} onValueChange={(v) => updateParam("pay", v)}>
+          <SelectTrigger className="h-9 w-full sm:w-[160px]"><SelectValue placeholder="การเงิน" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">ทุกสถานะเงิน</SelectItem>
+            <SelectItem value="unpaid">ยังไม่จ่าย</SelectItem>
+            <SelectItem value="partial">ค้างบางส่วน</SelectItem>
+            <SelectItem value="paid">จ่ายครบ</SelectItem>
+          </SelectContent>
+        </Select>
+
         {hasActiveFilter && (
           <Button variant="ghost" size="sm" onClick={clearAll} className="text-xs" disabled={isPending}>
             <X className="h-3 w-3" /> ล้าง
@@ -163,6 +180,14 @@ export function JobsFilterBar({ defaultQ, defaultStatus, defaultPriority, defaul
             <Badge variant="secondary" className="gap-1">
               โรงงาน: {defaultFactory === "none" ? "ยังไม่มอบ" : (factories.find((f) => f.id === defaultFactory)?.name ?? defaultFactory)}
               <button onClick={() => updateParam("factory", null)} className="ml-1 hover:text-destructive">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          )}
+          {defaultPay !== "all" && (
+            <Badge variant="secondary" className="gap-1">
+              การเงิน: {PAY_LABEL[defaultPay] ?? defaultPay}
+              <button onClick={() => updateParam("pay", null)} className="ml-1 hover:text-destructive">
                 <X className="h-3 w-3" />
               </button>
             </Badge>

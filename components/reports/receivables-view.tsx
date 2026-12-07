@@ -4,8 +4,11 @@ import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ChevronDown, ChevronRight, CircleDollarSign, CircleDashed, CheckCircle2, ExternalLink, Factory, AlertTriangle } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { JOB_STATUS_LABEL } from "@/lib/constants";
 import { formatBaht, formatDateTH, cn } from "@/lib/utils";
+import { RecordPaymentDialog } from "@/components/jobs/record-payment-dialog";
+import { Wallet } from "lucide-react";
 import type { ReceivableJob } from "@/lib/reports/receivables";
 
 type Totals = {
@@ -209,77 +212,106 @@ function Group({
 
 function RowItem({ r, tone }: { r: ReceivableJob; tone: keyof typeof TONE }) {
   const t = TONE[tone];
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
   const todayISO = new Date().toISOString().slice(0, 10);
   const overdue = r.dueDate && r.dueDate < todayISO && r.collect !== "paid";
   const pct = r.net > 0 ? Math.min(100, Math.round((r.paid / r.net) * 100)) : 0;
+  const canRecord = r.collect !== "paid";
 
   return (
-    <Link
-      href={`/jobs/${r.id}`}
-      className="block rounded-md border border-border bg-card/40 p-2.5 transition hover:border-primary/40"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate font-medium">{r.jobLabel || r.jobCode}</span>
-            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+    <div className="relative rounded-md border border-border bg-card/40 transition hover:border-primary/40">
+      <Link href={`/jobs/${r.id}`} className="absolute inset-0 z-0" aria-label={r.jobCode} />
+      <div className="pointer-events-none relative p-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate font-medium">{r.jobLabel || r.jobCode}</span>
+              <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span className="font-mono">{r.jobCode}</span>
+              <span>· {r.customerName}</span>
+              <Badge variant="outline" className="text-[10px]">{JOB_STATUS_LABEL[r.status]}</Badge>
+              {r.collect === "paid" && (
+                <Badge
+                  variant="outline"
+                  className={cn("text-[10px]", r.hasDeposit ? "border-emerald-500/40 text-emerald-300" : "border-cyan-500/40 text-cyan-300")}
+                >
+                  {r.hasDeposit ? "มัดจำ→จ่ายครบ" : "จ่ายเต็มเลย"}
+                </Badge>
+              )}
+              {r.factoryHasCost && (
+                <Badge
+                  variant="outline"
+                  className={cn("text-[10px]", r.factoryPaid ? "border-emerald-500/40 text-emerald-300" : "border-amber-500/40 text-amber-300")}
+                >
+                  <Factory className="mr-0.5 h-2.5 w-2.5" />
+                  {r.factoryPaid ? "จ่ายโรงงานแล้ว" : "ยังไม่จ่ายโรงงาน"}
+                </Badge>
+              )}
+              {overdue && <span className="font-medium text-rose-400">· เลยกำหนด {formatDateTH(r.dueDate, "d MMM")}</span>}
+            </div>
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-            <span className="font-mono">{r.jobCode}</span>
-            <span>· {r.customerName}</span>
-            <Badge variant="outline" className="text-[10px]">{JOB_STATUS_LABEL[r.status]}</Badge>
-            {r.collect === "paid" && (
-              <Badge
-                variant="outline"
-                className={cn("text-[10px]", r.hasDeposit ? "border-emerald-500/40 text-emerald-300" : "border-cyan-500/40 text-cyan-300")}
-              >
-                {r.hasDeposit ? "มัดจำ→จ่ายครบ" : "จ่ายเต็มเลย"}
-              </Badge>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            {r.collect === "paid" ? (
+              <div className="font-mono text-sm font-semibold tabular-nums text-emerald-400">{formatBaht(r.paid)}</div>
+            ) : (
+              <>
+                <div className={cn("font-mono text-sm font-semibold tabular-nums", t.text)}>
+                  ค้าง {formatBaht(r.remaining)}
+                </div>
+                <div className="text-[10px] text-muted-foreground">
+                  จาก {formatBaht(r.net)}
+                </div>
+              </>
             )}
-            {r.factoryHasCost && (
-              <Badge
-                variant="outline"
-                className={cn("text-[10px]", r.factoryPaid ? "border-emerald-500/40 text-emerald-300" : "border-amber-500/40 text-amber-300")}
+            {canRecord && (
+              <button
+                type="button"
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}
+                className="pointer-events-auto relative z-10 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500"
               >
-                <Factory className="mr-0.5 h-2.5 w-2.5" />
-                {r.factoryPaid ? "จ่ายโรงงานแล้ว" : "ยังไม่จ่ายโรงงาน"}
-              </Badge>
+                <Wallet className="h-3.5 w-3.5" /> บันทึกรับเงิน
+              </button>
             )}
-            {overdue && <span className="font-medium text-rose-400">· เลยกำหนด {formatDateTH(r.dueDate, "d MMM")}</span>}
           </div>
         </div>
-        <div className="shrink-0 text-right">
-          {r.collect === "paid" ? (
-            <div className="font-mono text-sm font-semibold tabular-nums text-emerald-400">{formatBaht(r.paid)}</div>
-          ) : (
-            <>
-              <div className={cn("font-mono text-sm font-semibold tabular-nums", t.text)}>
-                ค้าง {formatBaht(r.remaining)}
-              </div>
-              <div className="text-[10px] text-muted-foreground">
-                จาก {formatBaht(r.net)}
-              </div>
-            </>
-          )}
-        </div>
+
+        {/* progress bar เก็บเงิน */}
+        {r.collect !== "unpaid" && (
+          <div className="mt-2 flex items-center gap-2">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", r.collect === "paid" ? "bg-emerald-500" : "bg-amber-500")}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="shrink-0 text-[10px] text-muted-foreground">
+              เก็บแล้ว {formatBaht(r.paid)} ({pct}%)
+              {r.hasDeposit && r.collect === "partial" && " · มีมัดจำ"}
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* progress bar เก็บเงิน */}
-      {r.collect !== "unpaid" && (
-        <div className="mt-2 flex items-center gap-2">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className={cn("h-full rounded-full", r.collect === "paid" ? "bg-emerald-500" : "bg-amber-500")}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <span className="shrink-0 text-[10px] text-muted-foreground">
-            เก็บแล้ว {formatBaht(r.paid)} ({pct}%)
-            {r.hasDeposit && r.collect === "partial" && " · มีมัดจำ"}
-          </span>
-        </div>
+      {canRecord && (
+        <RecordPaymentDialog
+          job={{
+            id: r.id,
+            jobCode: r.jobCode,
+            jobLabel: r.jobLabel,
+            customerName: r.customerName,
+            net: r.net,
+            paid: r.paid,
+            factoryCost: r.factoryCost,
+          }}
+          open={open}
+          onOpenChange={setOpen}
+          onSaved={() => { setOpen(false); router.refresh(); }}
+        />
       )}
-    </Link>
+    </div>
   );
 }
 
