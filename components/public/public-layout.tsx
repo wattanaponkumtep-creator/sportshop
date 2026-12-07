@@ -13,12 +13,6 @@ export async function PublicHeader() {
           <span className="font-display text-base sm:text-lg">SportShop</span>
         </Link>
         <nav className="flex items-center gap-1 text-sm sm:gap-3">
-          <Link href="/showcase" className="rounded-md px-2 py-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground sm:px-3">
-            สินค้า
-          </Link>
-          <Link href="/portfolio" className="rounded-md px-2 py-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground sm:px-3">
-            ผลงาน
-          </Link>
           <Link href="/quote" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground transition hover:bg-primary/90 sm:px-4">
             ขอใบเสนอราคา
           </Link>
@@ -50,8 +44,6 @@ export async function PublicFooter() {
         <div>
           <h3 className="mb-2 text-sm font-semibold">เมนู</h3>
           <ul className="space-y-1.5 text-sm text-muted-foreground">
-            <li><Link href="/showcase" className="hover:text-foreground">สเปคสินค้า</Link></li>
-            <li><Link href="/portfolio" className="hover:text-foreground">ผลงานที่ผ่านมา</Link></li>
             <li><Link href="/quote" className="hover:text-foreground">ขอใบเสนอราคา</Link></li>
           </ul>
         </div>

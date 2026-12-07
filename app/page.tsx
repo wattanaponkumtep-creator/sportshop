@@ -1,43 +1,21 @@
 import Link from "next/link";
 import { createServiceClient } from "@/lib/supabase/server";
-import { r2PublicUrl } from "@/lib/storage/r2";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowRight, Sparkles, Clock, Shield, Award, Palette, Layers, MessageCircle, Star } from "lucide-react";
+import { ArrowRight, Sparkles, Clock, Shield, Award, MessageCircle, Star } from "lucide-react";
 import { PublicHeader, PublicFooter } from "@/components/public/public-layout";
-import { SPORT_LABEL } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
-
-type PublicDesign = {
-  id: string;
-  code: string;
-  name: string;
-  sport_type: string | null;
-  thumbnail_path: string | null;
-};
-
-type CatalogCategory = {
-  id: string;
-  slug: string;
-  name: string;
-  description: string | null;
-  icon: string | null;
-  items: { id: string; name: string }[];
-};
 
 export default async function HomePage() {
   const supabase = createServiceClient();
 
-  const [{ data: portfolioData }, { data: catalogData }, { data: shopRows }] = await Promise.all([
-    supabase.rpc("get_public_portfolio"),
-    supabase.rpc("get_public_catalog"),
-    supabase.from("shop_info").select("shop_name, phone, charge_customer_shipping, free_ship_min_qty, customer_ship_fee").eq("id", 1).limit(1),
-  ]);
+  const { data: shopRows } = await supabase
+    .from("shop_info")
+    .select("shop_name, phone, charge_customer_shipping, free_ship_min_qty, customer_ship_fee")
+    .eq("id", 1)
+    .limit(1);
 
-  const allDesigns = (portfolioData as unknown as PublicDesign[]) ?? [];
-  const featuredDesigns = allDesigns.slice(0, 8);
-  const categories = (catalogData as unknown as CatalogCategory[]) ?? [];
   const shop = shopRows?.[0] as {
     shop_name: string | null;
     phone: string | null;
@@ -49,11 +27,6 @@ export default async function HomePage() {
   const shipPolicy = shop?.charge_customer_shipping
     ? { minQty: Number(shop.free_ship_min_qty), fee: Number(shop.customer_ship_fee) }
     : null;
-
-  // URL สาธารณะ R2 (คงที่ cache ได้)
-  const thumbs = featuredDesigns.map((d) => d.thumbnail_path).filter((p): p is string => !!p);
-  const urlMap = new Map<string, string>();
-  for (const p of thumbs) urlMap.set(p, r2PublicUrl(p));
 
   return (
     <>
@@ -83,12 +56,14 @@ export default async function HomePage() {
               >
                 <Sparkles className="h-4 w-4" /> ขอใบเสนอราคาฟรี <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link
-                href="/portfolio"
-                className="inline-flex items-center gap-2 rounded-lg border border-border bg-card/40 px-6 py-3 text-sm font-semibold transition hover:bg-accent sm:text-base"
-              >
-                <Palette className="h-4 w-4" /> ดูผลงาน
-              </Link>
+              {shop?.phone && (
+                <a
+                  href={`tel:${shop.phone}`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border bg-card/40 px-6 py-3 text-sm font-semibold transition hover:bg-accent sm:text-base"
+                >
+                  <MessageCircle className="h-4 w-4" /> โทร {shop.phone}
+                </a>
+              )}
             </div>
 
             {shipPolicy && (
@@ -103,19 +78,6 @@ export default async function HomePage() {
                 </span>
               </div>
             )}
-
-            <div className="mx-auto mt-10 grid max-w-2xl grid-cols-3 gap-3 text-center sm:mt-14">
-              {[
-                { label: "ผลงานที่ทำ", value: `${allDesigns.length}+`, color: "text-orange-400" },
-                { label: "ประเภทเสื้อ", value: `${categories.find((c) => c.slug === "product")?.items.length ?? 10}+`, color: "text-cyan-400" },
-                { label: "เนื้อผ้าให้เลือก", value: `${categories.find((c) => c.slug === "fabric")?.items.length ?? 5}+`, color: "text-emerald-400" },
-              ].map((s) => (
-                <div key={s.label}>
-                  <div className={`font-display text-2xl font-bold sm:text-4xl ${s.color}`}>{s.value}</div>
-                  <div className="text-xs text-muted-foreground sm:text-sm">{s.label}</div>
-                </div>
-              ))}
-            </div>
           </div>
         </section>
 
@@ -143,87 +105,6 @@ export default async function HomePage() {
             </div>
           </div>
         </section>
-
-        {/* PORTFOLIO PREVIEW */}
-        {featuredDesigns.length > 0 && (
-          <section className="container mx-auto max-w-6xl px-4 py-12 sm:py-16">
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <div>
-                <h2 className="font-display text-2xl font-bold sm:text-3xl">ผลงานที่ผ่านมา</h2>
-                <p className="mt-1 text-sm text-muted-foreground">ตัวอย่างเสื้อที่เราออกแบบและผลิต</p>
-              </div>
-              <Link href="/portfolio" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-                ดูทั้งหมด <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {featuredDesigns.map((d) => (
-                <Link key={d.id} href="/portfolio">
-                  <Card className="group overflow-hidden p-0 transition hover:border-primary/50 hover:shadow-lg">
-                    <div className="aspect-square overflow-hidden bg-muted">
-                      {d.thumbnail_path && urlMap.get(d.thumbnail_path) ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={urlMap.get(d.thumbnail_path)!}
-                          alt={d.name}
-                          className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-muted-foreground">
-                          <Palette className="h-10 w-10" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-2.5">
-                      <div className="line-clamp-1 text-xs font-semibold">{d.name}</div>
-                      {d.sport_type && (
-                        <div className="mt-0.5 text-[10px] text-muted-foreground">
-                          {SPORT_LABEL[d.sport_type] ?? d.sport_type}
-                        </div>
-                      )}
-                    </div>
-                  </Card>
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* CATALOG TEASER */}
-        {categories.length > 0 && (
-          <section className="border-y border-border/60 bg-card/30 py-12 sm:py-16">
-            <div className="container mx-auto max-w-6xl px-4">
-              <div className="text-center">
-                <h2 className="font-display text-2xl font-bold sm:text-3xl">เลือกได้ตามสไตล์ทีมคุณ</h2>
-                <p className="mt-1 text-sm text-muted-foreground">เนื้อผ้า / คอเสื้อ / ประเภท หลากหลายแบบ</p>
-              </div>
-              <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {categories.slice(0, 6).map((c) => (
-                  <Link key={c.id} href={`/showcase#${c.slug}`}>
-                    <Card className="transition hover:border-primary/50 hover:shadow-md">
-                      <CardContent className="flex items-center gap-4 p-4">
-                        <span className="text-3xl">{c.icon ?? "📦"}</span>
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold">{c.name}</div>
-                          <div className="mt-0.5 text-xs text-muted-foreground">
-                            {c.items.length} แบบ
-                          </div>
-                        </div>
-                        <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      </CardContent>
-                    </Card>
-                  </Link>
-                ))}
-              </div>
-              <div className="mt-6 text-center">
-                <Link href="/showcase" className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-4 py-2 text-sm font-medium hover:bg-accent">
-                  <Layers className="h-4 w-4" /> ดูสเปคทั้งหมด
-                </Link>
-              </div>
-            </div>
-          </section>
-        )}
 
         {/* FINAL CTA */}
         <section className="border-t border-border/60 bg-gradient-to-br from-orange-500/10 to-rose-500/10 py-16 sm:py-24">
