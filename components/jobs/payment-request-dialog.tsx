@@ -59,6 +59,7 @@ type Props = {
   productType?: string | null;
   salePrice: number;
   totalPaid: number;
+  factoryCost?: number;
   shopInfo: ShopInfo | null;
 };
 
@@ -74,14 +75,21 @@ export function PaymentRequestDialog({
   productType,
   salePrice,
   totalPaid,
+  factoryCost = 0,
   shopInfo,
 }: Props) {
   const [open, setOpen] = useState(false);
   const outstanding = Math.max(0, salePrice - totalPaid);
 
+  // มัดจำที่ "ครอบค่าโรงงาน" — กันต้องควักเงินเองจ่ายโรงงาน
+  const coverPct = salePrice > 0 && factoryCost > 0 ? Math.min(100, Math.ceil((factoryCost / salePrice) * 100)) : 0;
+  const coverAmount = Math.round((salePrice * coverPct) / 100);
+  // ตั้งต้นมัดจำ: ถ้ารู้ค่าโรงงาน ใช้ยอดที่ครอบค่าโรงงาน (อย่างน้อย 50%)
+  const initialDepositPct = coverPct > 0 ? Math.max(50, coverPct) : 50;
+
   const [preset, setPreset] = useState<Preset>(outstanding > 0 && totalPaid === 0 ? "deposit" : "balance");
   const [customAmount, setCustomAmount] = useState<string>(outstanding.toString());
-  const [depositPct, setDepositPct] = useState<number>(50);
+  const [depositPct, setDepositPct] = useState<number>(initialDepositPct);
   const [copied, setCopied] = useState(false);
 
   const requestedAmount = useMemo(() => {
@@ -260,21 +268,63 @@ export function PaymentRequestDialog({
 
             {/* Sub-options based on preset */}
             {preset === "deposit" && (
-              <div className="flex items-center gap-2 rounded-md border border-border bg-card/40 p-2">
-                <Label className="text-xs whitespace-nowrap">มัดจำ:</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={depositPct}
-                  onChange={(e) => {
-                    setDepositPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)));
-                    setMessageDirty(false);
-                  }}
-                  className="h-8 w-20"
-                />
-                <span className="text-xs">% = </span>
-                <span className="font-mono text-sm font-bold text-emerald-400">{formatBaht(requestedAmount)}</span>
+              <div className="space-y-2 rounded-md border border-border bg-card/40 p-2">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs whitespace-nowrap">มัดจำ:</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={depositPct}
+                    onChange={(e) => {
+                      setDepositPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)));
+                      setMessageDirty(false);
+                    }}
+                    className="h-8 w-20"
+                  />
+                  <span className="text-xs">% = </span>
+                  <span className="font-mono text-sm font-bold text-emerald-400">{formatBaht(requestedAmount)}</span>
+                  <div className="ml-auto flex gap-1">
+                    {[30, 50].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => { setDepositPct(p); setMessageDirty(false); }}
+                        className={`rounded border px-2 py-0.5 text-[11px] transition ${depositPct === p ? "border-emerald-400 bg-emerald-500/10 text-emerald-300" : "border-border hover:border-emerald-400/40"}`}
+                      >
+                        {p}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* แนะนำมัดจำให้ครอบค่าโรงงาน */}
+                {coverPct > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setDepositPct(coverPct); setMessageDirty(false); }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition ${
+                      depositPct >= coverPct
+                        ? "border-emerald-500/40 bg-emerald-500/10"
+                        : "border-amber-500/50 bg-amber-500/10 hover:border-amber-400"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span>📦</span>
+                      <span className={depositPct >= coverPct ? "text-emerald-200" : "text-amber-200"}>
+                        {depositPct >= coverPct ? "มัดจำนี้ครอบค่าโรงงานแล้ว" : `แนะนำมัดจำครอบค่าโรงงาน (${coverPct}%)`}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatBaht(coverAmount)}
+                    </span>
+                  </button>
+                )}
+                {coverPct > 0 && depositPct < coverPct && (
+                  <p className="text-[11px] text-amber-300">
+                    ⚠️ มัดจำ {formatBaht(requestedAmount)} ยังไม่พอค่าโรงงาน {formatBaht(factoryCost)} — ต้องควักเองอีก {formatBaht(Math.max(0, factoryCost - requestedAmount))}
+                  </p>
+                )}
               </div>
             )}
             {preset === "custom" && (

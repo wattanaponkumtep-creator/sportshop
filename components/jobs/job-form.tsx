@@ -48,6 +48,15 @@ export function JobForm({
   const priority = watch("priority");
   const qtyWatch = Number(watch("quantity")) || 0;
   const salePriceWatch = Number(watch("sale_price")) || 0;
+  const costWatch = Number(watch("cost")) || 0;
+  const shipCostWatch = Number(watch("shipping_cost")) || 0;
+  const otherCostWatch = Number(watch("other_cost")) || 0;
+  const totalCostWatch = costWatch + shipCostWatch + otherCostWatch;
+  const profitWatch = salePriceWatch - totalCostWatch;
+  const marginWatch = salePriceWatch > 0 ? (profitWatch / salePriceWatch) * 100 : 0;
+  const hasCost = salePriceWatch > 0 && totalCostWatch > 0;
+  const showLoss = hasCost && profitWatch < 0;
+  const showThin = hasCost && profitWatch >= 0 && marginWatch < 15;
   const shipApplies = !!shippingPolicy && qtyWatch > 0 && qtyWatch < shippingPolicy.minQty;
   const shipFixed = shipApplies && shippingPolicy!.fee > 0;
 
@@ -182,6 +191,36 @@ export function JobForm({
           {!!shippingPolicy && qtyWatch >= shippingPolicy.minQty && qtyWatch > 0 && (
             <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-xs text-emerald-300 sm:col-span-2">
               ✅ สั่ง {qtyWatch} ตัว ({shippingPolicy.minQty}+) → ส่งฟรี ไม่คิดค่าส่ง
+            </div>
+          )}
+
+          {/* เตือนกำไร/ขาดทุน ก่อนเปิดงาน */}
+          {hasCost && (
+            <div
+              className={`flex flex-col gap-1 rounded-lg border p-3 text-sm sm:col-span-2 ${
+                showLoss
+                  ? "border-rose-500/50 bg-rose-500/10"
+                  : showThin
+                  ? "border-amber-500/40 bg-amber-500/10"
+                  : "border-emerald-500/30 bg-emerald-500/5"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`font-medium ${showLoss ? "text-rose-300" : showThin ? "text-amber-300" : "text-emerald-300"}`}>
+                  {showLoss ? "🛑 งานนี้ขาดทุน!" : showThin ? "⚠️ กำไรบางมาก" : "✅ งานนี้มีกำไร"}
+                </span>
+                <span className={`font-mono font-bold tabular-nums ${showLoss ? "text-rose-400" : showThin ? "text-amber-400" : "text-emerald-400"}`}>
+                  {profitWatch < 0 ? "-" : ""}฿{Math.abs(profitWatch).toLocaleString()} ({marginWatch.toFixed(0)}%)
+                </span>
+              </div>
+              <div className="text-xs text-muted-foreground">
+                ราคาขาย ฿{salePriceWatch.toLocaleString()} − ต้นทุนรวม ฿{totalCostWatch.toLocaleString()} ={" "}
+                {showLoss
+                  ? "ตั้งราคาต่ำกว่าต้นทุน ควรขึ้นราคาหรือเช็กต้นทุนก่อนรับงาน"
+                  : showThin
+                  ? "กำไรน้อยกว่า 15% — เสี่ยงขาดทุนถ้ามีค่าใช้จ่ายแฝง"
+                  : "กำไรเหมาะสม"}
+              </div>
             </div>
           )}
         </CardContent>

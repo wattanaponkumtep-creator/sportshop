@@ -21,6 +21,8 @@ import {
   XCircle,
   ArrowDownToLine,
   CircleDollarSign,
+  PiggyBank,
+  Scale,
 } from "lucide-react";
 import { getReportData, pctChange, formatPct } from "@/lib/reports/queries";
 import { getCashPosition } from "@/lib/reports/cash-position";
@@ -58,6 +60,12 @@ export default async function ReportsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Link
+            href="/reports/factory-reserve"
+            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-rose-500 to-amber-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-rose-500/20 transition hover:shadow-rose-500/40"
+          >
+            <PiggyBank className="h-4 w-4" /> เงินสำรองจ่ายโรงงาน
+          </Link>
+          <Link
             href="/reports/factory-payables"
             className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-amber-500/20 transition hover:shadow-amber-500/40"
           >
@@ -65,6 +73,12 @@ export default async function ReportsPage() {
             {cash.factoryPayable > 0 && (
               <span className="rounded bg-white/25 px-1.5 py-0.5 text-xs tabular-nums">{formatBaht(cash.factoryPayable)}</span>
             )}
+          </Link>
+          <Link
+            href="/reports/balance-sheet"
+            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:shadow-indigo-500/40"
+          >
+            <Scale className="h-4 w-4" /> งบดุล
           </Link>
           <Link
             href="/reports/receivables"

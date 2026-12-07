@@ -137,6 +137,7 @@ export function JobPayments({
                 productType={productType}
                 salePrice={netAmount}
                 totalPaid={paid}
+                factoryCost={Number(cost)}
                 shopInfo={shopInfo}
               />
             )}
@@ -251,6 +252,7 @@ export function JobPayments({
         netAmount={netAmount}
         paid={paid}
         outstanding={outstanding}
+        factoryCost={Number(cost)}
         open={adding}
         onClose={() => setAdding(false)}
         onSaved={() => router.refresh()}
@@ -386,6 +388,7 @@ function AddPaymentDialog({
   netAmount,
   paid,
   outstanding,
+  factoryCost,
   open,
   onClose,
   onSaved,
@@ -394,6 +397,7 @@ function AddPaymentDialog({
   netAmount: number;
   paid: number;
   outstanding: number;
+  factoryCost: number;
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -401,12 +405,20 @@ function AddPaymentDialog({
   const [type, setType] = useState<PaymentType>(outstanding > 0 ? "deposit" : "full");
   const [amount, setAmount] = useState(outstanding > 0 ? outstanding.toString() : "");
 
+  // มัดจำที่ครอบค่าโรงงาน (กันต้องควักเงินเองจ่ายโรงงาน)
+  const coverPct = netAmount > 0 && factoryCost > 0 ? Math.min(100, Math.ceil((factoryCost / netAmount) * 100)) : 0;
+  const coverAmount = Math.round((netAmount * coverPct) / 100);
+
   // Quick-fill presets
   function fillDeposit(pct: number) {
     // มัดจำ = % ของราคาเต็ม (สุทธิ) — ปัดเป็นจำนวนเต็มบาท
     const value = Math.round((netAmount * pct) / 100);
     setType("deposit");
     setAmount(value.toString());
+  }
+  function fillCover() {
+    setType("deposit");
+    setAmount(coverAmount.toString());
   }
   function fillFull() {
     // ชำระเต็ม = จ่ายส่วนที่ค้างทั้งหมด
@@ -514,6 +526,16 @@ function AddPaymentDialog({
                 {paid > 0 ? "จ่ายส่วนที่เหลือ" : "ชำระเต็มจำนวน"}
               </Button>
             </div>
+            {coverPct > 0 && (
+              <button
+                type="button"
+                onClick={fillCover}
+                className="mt-2 flex w-full items-center justify-between gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-200 transition hover:border-amber-400"
+              >
+                <span>📦 มัดจำครอบค่าโรงงาน ({coverPct}%)</span>
+                <span className="font-mono font-bold tabular-nums">{formatBaht(coverAmount)}</span>
+              </button>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

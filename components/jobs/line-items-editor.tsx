@@ -277,12 +277,24 @@ export function LineItemsEditor({
 
       {/* Summary */}
       <Card>
-        <CardContent className="grid gap-2 p-4 sm:grid-cols-5">
-          <SumCell label="จำนวน" value={`${totals.qty}`} />
-          <SumCell label="ยอดขาย" value={formatBaht(totals.revenue)} accent="text-blue-400" />
-          <SumCell label="ต้นทุนรวม" value={formatBaht(totalCost)} accent="text-amber-400" />
-          <SumCell label="กำไร" value={formatBaht(profit)} accent={profit >= 0 ? "text-emerald-400" : "text-red-400"} />
-          <SumCell label="Margin" value={`${margin.toFixed(1)}%`} accent={margin >= 30 ? "text-emerald-400" : margin >= 15 ? "text-amber-400" : "text-red-400"} />
+        <CardContent className="space-y-3 p-4">
+          <div className="grid gap-2 sm:grid-cols-5">
+            <SumCell label="จำนวน" value={`${totals.qty}`} />
+            <SumCell label="ยอดขาย" value={formatBaht(totals.revenue)} accent="text-blue-400" />
+            <SumCell label="ต้นทุนรวม" value={formatBaht(totalCost)} accent="text-amber-400" />
+            <SumCell label="กำไร" value={formatBaht(profit)} accent={profit >= 0 ? "text-emerald-400" : "text-red-400"} />
+            <SumCell label="Margin" value={`${margin.toFixed(1)}%`} accent={margin >= 30 ? "text-emerald-400" : margin >= 15 ? "text-amber-400" : "text-red-400"} />
+          </div>
+          {totals.revenue > 0 && totalCost > 0 && profit < 0 && (
+            <div className="rounded-md border border-rose-500/50 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+              🛑 งานนี้ขาดทุน {formatBaht(-profit)} — ราคาขายต่ำกว่าต้นทุน ควรขึ้นราคาหรือเช็กต้นทุนต่อตัว
+            </div>
+          )}
+          {totals.revenue > 0 && totalCost > 0 && profit >= 0 && margin < 15 && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-300">
+              ⚠️ กำไรบางมาก ({margin.toFixed(0)}%) — เสี่ยงขาดทุนถ้ามีค่าใช้จ่ายแฝง ลองทบทวนราคา
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
