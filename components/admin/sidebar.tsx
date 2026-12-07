@@ -1,14 +1,13 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Briefcase, Factory, LogOut, Shirt, BarChart3, Settings, X, MessageSquare, Sparkles, Inbox } from "lucide-react";
+import { LayoutDashboard, Briefcase, Factory, LogOut, Shirt, BarChart3, Settings, X, MessageSquare, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSidebar } from "./sidebar-context";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/jobs", label: "งาน / JOBs", icon: Briefcase },
-  { href: "/payments/inbox", label: "สลิปรอยืนยัน", icon: Inbox },
   { href: "/inquiries", label: "ใบขอราคา", icon: Sparkles },
   { href: "/factories", label: "โรงงาน", icon: Factory },
   { href: "/templates", label: "ข้อความ", icon: MessageSquare },
@@ -18,10 +17,9 @@ const NAV = [
 
 type Props = {
   user: { name: string | null; email: string; avatar_url: string | null; role: string };
-  slipInboxCount?: number;
 };
 
-export function Sidebar({ user, slipInboxCount = 0 }: Props) {
+export function Sidebar({ user }: Props) {
   const { collapsed, mobileOpen, setMobileOpen } = useSidebar();
   const pathname = usePathname();
 
@@ -72,7 +70,6 @@ export function Sidebar({ user, slipInboxCount = 0 }: Props) {
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
-            const badge = item.href === "/payments/inbox" && slipInboxCount > 0 ? slipInboxCount : 0;
             return (
               <Link
                 key={item.href}
@@ -80,7 +77,7 @@ export function Sidebar({ user, slipInboxCount = 0 }: Props) {
                 onClick={() => setMobileOpen(false)}
                 title={collapsed ? item.label : undefined}
                 className={cn(
-                  "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+                  "group flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
                   collapsed && "justify-center px-0",
                   active
                     ? "bg-primary/15 font-medium text-primary"
@@ -89,16 +86,6 @@ export function Sidebar({ user, slipInboxCount = 0 }: Props) {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 {!collapsed && <span className="truncate">{item.label}</span>}
-                {badge > 0 && (
-                  <span
-                    className={cn(
-                      "flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white",
-                      collapsed ? "absolute right-1 top-1" : "ml-auto"
-                    )}
-                  >
-                    {badge > 9 ? "9+" : badge}
-                  </span>
-                )}
               </Link>
             );
           })}

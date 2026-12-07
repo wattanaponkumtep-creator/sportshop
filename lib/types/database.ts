@@ -381,34 +381,7 @@ export interface ShopInfo {
   charge_customer_shipping: boolean;
   free_ship_min_qty: number;
   customer_ship_fee: number;
-  slip_auto_reply: boolean;
   updated_at: string;
-}
-
-export type SlipStatus = "processing" | "pending" | "confirmed" | "rejected" | "not_slip" | "error";
-
-export interface SlipCandidate {
-  id: string;
-  line_message_id: string | null;
-  line_user_id: string | null;
-  customer_id: string | null;
-  image_path: string | null;
-  image_sha256: string | null;
-  is_slip: boolean | null;
-  amount: number | null;
-  transferred_at: string | null;
-  bank: string | null;
-  sender_name: string | null;
-  receiver_name: string | null;
-  reference: string | null;
-  ai_raw: Record<string, unknown> | null;
-  suggested_job_id: string | null;
-  status: SlipStatus;
-  payment_id: string | null;
-  error: string | null;
-  decided_by: string | null;
-  decided_at: string | null;
-  created_at: string;
 }
 
 export interface Mockup {
@@ -482,12 +455,6 @@ type MockupsRelationships = [
   { foreignKeyName: "mockups_job_id_fkey"; columns: ["job_id"]; isOneToOne: false; referencedRelation: "jobs"; referencedColumns: ["id"] }
 ];
 
-type SlipCandidatesRelationships = [
-  { foreignKeyName: "slip_candidates_customer_id_fkey"; columns: ["customer_id"]; isOneToOne: false; referencedRelation: "customers"; referencedColumns: ["id"] },
-  { foreignKeyName: "slip_candidates_suggested_job_id_fkey"; columns: ["suggested_job_id"]; isOneToOne: false; referencedRelation: "jobs"; referencedColumns: ["id"] },
-  { foreignKeyName: "slip_candidates_payment_id_fkey"; columns: ["payment_id"]; isOneToOne: false; referencedRelation: "payments"; referencedColumns: ["id"] }
-];
-
 export type Database = {
   public: {
     Tables: {
@@ -507,7 +474,6 @@ export type Database = {
       notifications: TableDef<Notification>;
       mockups: TableDef<Mockup, MockupsRelationships>;
       line_webhook_events: TableDef<LineWebhookEvent>;
-      slip_candidates: TableDef<SlipCandidate, SlipCandidatesRelationships>;
       factory_checkins: TableDef<FactoryCheckin>;
       shop_info: TableDef<ShopInfo>;
       job_line_items: TableDef<JobLineItem>;

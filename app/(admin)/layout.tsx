@@ -6,7 +6,7 @@ import { getFollowupSuggestions } from "@/lib/suggestions/followup";
 
 // Subscribe เฉพาะตารางหลักที่เปลี่ยนบ่อย + สำคัญ (ประหยัด egress)
 // ตารางอื่นจะอัพเดทตอนกลับมาที่แท็บ (focus refresh) อยู่แล้ว
-const REALTIME_TABLES = ["jobs", "payments", "slip_candidates"];
+const REALTIME_TABLES = ["jobs", "payments"];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
@@ -33,13 +33,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     detail: s.detail,
   }));
 
-  const { count: slipInboxCount } = await supabase
-    .from("slip_candidates")
-    .select("id", { count: "exact", head: true })
-    .eq("status", "pending");
-
   return (
-    <AdminShell user={profile} alerts={alerts} slipInboxCount={slipInboxCount ?? 0}>
+    <AdminShell user={profile} alerts={alerts}>
       <RealtimeRefresh channelName="admin-live" tables={REALTIME_TABLES} />
       {children}
     </AdminShell>

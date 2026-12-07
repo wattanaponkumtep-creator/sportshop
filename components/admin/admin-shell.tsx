@@ -16,17 +16,16 @@ type Alert = {
 type Props = {
   user: { name: string | null; email: string; avatar_url: string | null; role: string };
   alerts: Alert[];
-  slipInboxCount?: number;
   children: React.ReactNode;
 };
 
-export function AdminShell({ user, alerts, slipInboxCount = 0, children }: Props) {
+export function AdminShell({ user, alerts, children }: Props) {
   return (
     <SidebarProvider>
       <div className="flex min-h-screen bg-background">
-        <Sidebar user={user} slipInboxCount={slipInboxCount} />
+        <Sidebar user={user} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar alerts={alerts} slipInboxCount={slipInboxCount} />
+          <Topbar alerts={alerts} />
           <main className="min-w-0 flex-1 pb-20 md:pb-0">{children}</main>
           <MobileNav />
         </div>
