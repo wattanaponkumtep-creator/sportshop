@@ -62,6 +62,7 @@ const shopInfoSchema = z.object({
   charge_customer_shipping: z.coerce.boolean().default(false),
   free_ship_min_qty: z.coerce.number().int().min(1).default(50),
   customer_ship_fee: z.coerce.number().min(0).default(0),
+  slip_auto_reply: z.coerce.boolean().default(false),
 });
 
 export type ShopInfoInput = z.input<typeof shopInfoSchema>;
@@ -88,6 +89,7 @@ export async function updateShopInfo(input: ShopInfoInput) {
       charge_customer_shipping: parsed.data.charge_customer_shipping,
       free_ship_min_qty: parsed.data.free_ship_min_qty,
       customer_ship_fee: parsed.data.customer_ship_fee,
+      slip_auto_reply: parsed.data.slip_auto_reply,
       updated_at: new Date().toISOString(),
     })
     .eq("id", 1);

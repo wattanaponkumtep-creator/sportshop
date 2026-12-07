@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 
 const LINE_API_BASE = "https://api.line.me/v2/bot";
+const LINE_DATA_API_BASE = "https://api-data.line.me/v2/bot";
 
 export type LineMessage =
   | { type: "text"; text: string }
@@ -66,6 +67,33 @@ export function verifyLineSignature(body: string, signature: string | null): boo
     return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
   } catch {
     return false;
+  }
+}
+
+/**
+ * ดาวน์โหลดไฟล์แนบของข้อความ (รูปสลิป ฯลฯ) จาก LINE
+ * LINE เก็บไฟล์ไว้ให้ดึงได้แค่ช่วงเวลาจำกัด — ต้องดึงทันทีที่รับ webhook
+ */
+export async function getLineMessageContent(messageId: string): Promise<
+  | { ok: true; buffer: ArrayBuffer; contentType: string }
+  | { ok: false; error: string; status?: number }
+> {
+  const token = getEnv("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) return { ok: false, error: "LINE_CHANNEL_ACCESS_TOKEN not configured" };
+
+  try {
+    const res = await fetch(
+      `${LINE_DATA_API_BASE}/message/${encodeURIComponent(messageId)}/content`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: `LINE content API error ${res.status}` };
+    }
+    const contentType = res.headers.get("content-type") || "image/jpeg";
+    const buffer = await res.arrayBuffer();
+    return { ok: true, buffer, contentType };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Unknown error" };
   }
 }
 

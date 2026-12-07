@@ -21,6 +21,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/customers/new": "เพิ่มลูกค้า",
   "/factories": "โรงงาน",
   "/reports": "รายงาน",
+  "/payments/inbox": "สลิปรอยืนยัน",
   "/settings": "ตั้งค่า",
 };
 
@@ -32,7 +33,7 @@ function getPageTitle(pathname: string): string {
   return "SportShop";
 }
 
-export function Topbar({ alerts }: { alerts: Alert[] }) {
+export function Topbar({ alerts, slipInboxCount = 0 }: { alerts: Alert[]; slipInboxCount?: number }) {
   const { collapsed, toggle, setMobileOpen } = useSidebar();
   const pathname = usePathname();
   const title = getPageTitle(pathname);
@@ -63,7 +64,7 @@ export function Topbar({ alerts }: { alerts: Alert[] }) {
       <h2 className="truncate text-base font-semibold md:text-lg">{title}</h2>
 
       <div className="ml-auto">
-        <NotificationBell alerts={alerts} />
+        <NotificationBell alerts={alerts} slipInboxCount={slipInboxCount} />
       </div>
     </header>
   );

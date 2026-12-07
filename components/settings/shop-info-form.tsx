@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Store, Save, Loader2, Wallet, Info, Truck } from "lucide-react";
+import { Store, Save, Loader2, Wallet, Info, Truck, MessageCircle } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { updateShopInfo } from "@/app/(admin)/settings/actions";
 import { formatBaht } from "@/lib/utils";
@@ -21,6 +21,7 @@ type ShopInfo = {
   charge_customer_shipping?: boolean;
   free_ship_min_qty?: number;
   customer_ship_fee?: number;
+  slip_auto_reply?: boolean;
 };
 
 const BANK_INFO_PLACEHOLDER = `🏦 ธนาคารกสิกรไทย (KBANK)
@@ -44,6 +45,7 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
     (initial?.customer_ship_fee ?? 0) > 0 ? "fixed" : "actual",
   );
   const [shipFee, setShipFee] = useState(String(initial?.customer_ship_fee ?? 0));
+  const [slipAutoReply, setSlipAutoReply] = useState(initial?.slip_auto_reply ?? false);
   const [isPending, startTransition] = useTransition();
 
   function handleSave() {
@@ -60,6 +62,7 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
         charge_customer_shipping: chargeShip,
         free_ship_min_qty: Math.max(1, Number(minQty) || 50),
         customer_ship_fee: feeToSave,
+        slip_auto_reply: slipAutoReply,
       });
       if (result.ok) {
         toast({ title: "บันทึกข้อมูลร้านแล้ว ✅" });
@@ -210,6 +213,27 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
               </div>
             </div>
           )}
+        </div>
+
+        {/* ตอบลูกค้าอัตโนมัติเมื่อได้รับสลิป LINE */}
+        <div className="rounded-lg border-2 border-violet-500/30 bg-violet-500/5 p-3">
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              checked={slipAutoReply}
+              onChange={(e) => setSlipAutoReply(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-violet-500"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-violet-300">
+                <MessageCircle className="h-4 w-4" /> ตอบลูกค้าอัตโนมัติเมื่อได้รับสลิป
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                เมื่อลูกค้าส่งสลิปใน LINE และ AI อ่านได้ → ส่งข้อความ &quot;ได้รับสลิป X บาทแล้ว รอร้านตรวจสอบ&quot; ให้อัตโนมัติ
+                (ยังไม่บันทึกเงิน — ต้องกดยืนยันในหน้าสลิปรอยืนยันเสมอ)
+              </p>
+            </div>
+          </label>
         </div>
       </CardContent>
     </Card>

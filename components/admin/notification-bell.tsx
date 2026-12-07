@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Bell, AlertTriangle, Clock, Info, ChevronRight } from "lucide-react";
+import { Bell, AlertTriangle, Clock, Info, ChevronRight, Receipt } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Alert = {
@@ -13,7 +13,7 @@ type Alert = {
   detail: string;
 };
 
-export function NotificationBell({ alerts }: { alerts: Alert[] }) {
+export function NotificationBell({ alerts, slipInboxCount = 0 }: { alerts: Alert[]; slipInboxCount?: number }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -26,7 +26,8 @@ export function NotificationBell({ alerts }: { alerts: Alert[] }) {
   }, [open]);
 
   const urgent = alerts.filter((a) => a.level === "urgent").length;
-  const count = alerts.length;
+  const hasSlips = slipInboxCount > 0;
+  const count = alerts.length + (hasSlips ? 1 : 0);
 
   return (
     <div ref={ref} className="relative">
@@ -61,13 +62,29 @@ export function NotificationBell({ alerts }: { alerts: Alert[] }) {
           </div>
 
           <div className="max-h-[400px] overflow-y-auto">
-            {alerts.length === 0 ? (
+            {count === 0 ? (
               <div className="p-6 text-center">
                 <div className="mb-2 text-2xl">🎉</div>
                 <p className="text-sm text-muted-foreground">ไม่มีเรื่องเร่งด่วน</p>
               </div>
             ) : (
               <div className="divide-y divide-border">
+                {hasSlips && (
+                  <Link
+                    href="/payments/inbox"
+                    onClick={() => setOpen(false)}
+                    className="block p-3 transition hover:bg-accent"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <Receipt className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium">มีสลิปรอยืนยัน {slipInboxCount} รายการ</div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">กดเพื่อตรวจยอดและยืนยันการรับเงิน</div>
+                      </div>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    </div>
+                  </Link>
+                )}
                 {alerts.map((a) => {
                   const Icon = a.level === "urgent" ? AlertTriangle : a.level === "warning" ? Clock : Info;
                   const iconColor =
