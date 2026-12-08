@@ -60,6 +60,7 @@ export default async function ReportsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {[
+            { href: "/reports/sales", icon: TrendingUp, label: "วิเคราะห์การขาย" },
             { href: "/reports/finance", icon: Wallet, label: "เงินเข้า-ออก" },
             { href: "/reports/factory-payables", icon: Factory, label: "ต้องจ่ายโรงงาน", badge: cash.factoryPayable > 0 ? formatBaht(cash.factoryPayable) : null },
             { href: "/reports/receivables", icon: CircleDollarSign, label: "เก็บเงินลูกค้า" },
