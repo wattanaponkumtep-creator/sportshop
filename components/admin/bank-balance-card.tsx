@@ -19,6 +19,7 @@ export function BankBalanceCard({
   deltaOut,
   factoryPayable,
   withdrawableNow,
+  hero = false,
 }: {
   effectiveCash: number;
   cashOnHand: number;
@@ -28,6 +29,7 @@ export function BankBalanceCard({
   deltaOut: number;
   factoryPayable: number;
   withdrawableNow: number;
+  hero?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -51,9 +53,15 @@ export function BankBalanceCard({
   }
 
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <Card className={cn(hero && "h-full")}>
+      <CardContent className={cn("p-4", hero && "flex h-full flex-col")}>
+        <div
+          className={cn(
+            hero
+              ? "flex h-full flex-col justify-between gap-4"
+              : "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          )}
+        >
           {/* ยอดเงินสด */}
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">

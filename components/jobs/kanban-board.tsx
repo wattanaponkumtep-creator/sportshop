@@ -129,7 +129,7 @@ function KanbanCard({ job }: { job: KanbanJob }) {
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners} className="touch-none">
       <Link href={`/jobs/${job.id}`} onClick={(e) => isDragging && e.preventDefault()}>
-        <Card className="overflow-hidden border-border/60 transition hover:border-primary/50">
+        <Card className="overflow-hidden border-border/60 transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-md">
           {job.thumbnail_url && (
             // eslint-disable-next-line @next/next/no-img-element
             <img

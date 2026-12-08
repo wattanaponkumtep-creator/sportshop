@@ -3,6 +3,7 @@ import { usePathname } from "next/navigation";
 import { PanelLeft, PanelLeftClose, Menu } from "lucide-react";
 import { useSidebar } from "./sidebar-context";
 import { NotificationBell } from "./notification-bell";
+import { ThemeToggle } from "./theme-toggle";
 
 type Alert = {
   job_id: string;
@@ -62,7 +63,8 @@ export function Topbar({ alerts }: { alerts: Alert[] }) {
 
       <h2 className="truncate text-base font-semibold md:text-lg">{title}</h2>
 
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-1">
+        <ThemeToggle />
         <NotificationBell alerts={alerts} />
       </div>
     </header>

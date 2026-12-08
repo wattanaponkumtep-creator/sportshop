@@ -76,23 +76,26 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+      {/* Bento overview — การ์ดเงินเป็นบล็อกใหญ่ + ตัวเลขสำคัญ 4 ใบ */}
+      <section className="grid grid-cols-2 gap-2 duration-500 animate-in fade-in sm:gap-3 lg:grid-cols-4">
+        <div className="col-span-2 lg:row-span-2">
+          <BankBalanceCard
+            hero
+            effectiveCash={cash.effectiveCash}
+            cashOnHand={cash.cashOnHand}
+            savedBalance={cash.savedBalance}
+            savedBalanceAt={cash.savedBalanceAt}
+            deltaIn={cash.deltaIn}
+            deltaOut={cash.deltaOut}
+            factoryPayable={cash.factoryPayable}
+            withdrawableNow={cash.withdrawableNow}
+          />
+        </div>
         <StatCard label="งานที่กำลังทำ" value={jobCount ?? 0} icon={Briefcase} accent="orange" href="/jobs" />
         <StatCard label="ลูกค้าทั้งหมด" value={customerCount ?? 0} icon={Users} accent="blue" href="/customers" />
         <StatCard label="โรงงานใช้งาน" value={factoryCount ?? 0} icon={Factory} accent="purple" href="/factories" />
         <StatCard label="ยอดขายรวม" value={formatBaht(monthSale)} icon={TrendingUp} accent="emerald" href="/reports" />
       </section>
-
-      <BankBalanceCard
-        effectiveCash={cash.effectiveCash}
-        cashOnHand={cash.cashOnHand}
-        savedBalance={cash.savedBalance}
-        savedBalanceAt={cash.savedBalanceAt}
-        deltaIn={cash.deltaIn}
-        deltaOut={cash.deltaOut}
-        factoryPayable={cash.factoryPayable}
-        withdrawableNow={cash.withdrawableNow}
-      />
 
       {overdueCount > 0 && (
         <Link href="/jobs?overdue=true">
@@ -153,7 +156,7 @@ function StatCard({
 }) {
   const a = ACCENTS[accent];
   const inner = (
-    <Card className="transition hover:border-primary/40">
+    <Card className="h-full transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40">
       <CardContent className="p-3 sm:p-4">
         <div className="flex items-center gap-2.5">
           <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", a.bg)}>
@@ -167,6 +170,6 @@ function StatCard({
       </CardContent>
     </Card>
   );
-  if (href) return <Link href={href}>{inner}</Link>;
+  if (href) return <Link href={href} className="block h-full">{inner}</Link>;
   return inner;
 }

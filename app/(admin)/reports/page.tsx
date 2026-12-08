@@ -59,52 +59,35 @@ export default async function ReportsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link
-            href="/reports/factory-reserve"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-rose-500 to-amber-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-rose-500/20 transition hover:shadow-rose-500/40"
-          >
-            <PiggyBank className="h-4 w-4" /> เงินสำรองจ่ายโรงงาน
-          </Link>
-          <Link
-            href="/reports/factory-payables"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-amber-500/20 transition hover:shadow-amber-500/40"
-          >
-            <Factory className="h-4 w-4" /> ค่าผลิตที่ต้องจ่าย
-            {cash.factoryPayable > 0 && (
-              <span className="rounded bg-white/25 px-1.5 py-0.5 text-xs tabular-nums">{formatBaht(cash.factoryPayable)}</span>
-            )}
-          </Link>
-          <Link
-            href="/reports/balance-sheet"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:shadow-indigo-500/40"
-          >
-            <Scale className="h-4 w-4" /> งบดุล
-          </Link>
-          <Link
-            href="/reports/receivables"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-rose-500 to-pink-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-rose-500/20 transition hover:shadow-rose-500/40"
-          >
-            <CircleDollarSign className="h-4 w-4" /> การเก็บเงินลูกค้า
-          </Link>
-          <Link
-            href="/reports/finance"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-emerald-500/20 transition hover:shadow-emerald-500/40"
-          >
-            <Wallet className="h-4 w-4" /> รายงานการเงิน (เงินเข้า-ออก)
-          </Link>
-          <Link
-            href="/reports/factory-scorecard"
-            className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-violet-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-violet-500/20 transition hover:shadow-violet-500/40"
-          >
-            <Factory className="h-4 w-4" /> คะแนนโรงงาน (Scorecard)
-          </Link>
+          {[
+            { href: "/reports/finance", icon: Wallet, label: "เงินเข้า-ออก" },
+            { href: "/reports/factory-payables", icon: Factory, label: "ต้องจ่ายโรงงาน", badge: cash.factoryPayable > 0 ? formatBaht(cash.factoryPayable) : null },
+            { href: "/reports/receivables", icon: CircleDollarSign, label: "เก็บเงินลูกค้า" },
+            { href: "/reports/factory-reserve", icon: PiggyBank, label: "เงินสำรอง" },
+            { href: "/reports/balance-sheet", icon: Scale, label: "งบดุล" },
+            { href: "/reports/factory-scorecard", icon: Factory, label: "คะแนนโรงงาน" },
+          ].map((t) => {
+            const Icon = t.icon;
+            return (
+              <Link
+                key={t.href}
+                href={t.href}
+                className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              >
+                <Icon className="h-4 w-4 text-muted-foreground" /> {t.label}
+                {t.badge && (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium tabular-nums text-amber-500">{t.badge}</span>
+                )}
+              </Link>
+            );
+          })}
         </div>
       </header>
 
       {/* กระเป๋าเงิน: เอาออกได้ · ต้องจ่ายโรงงาน · ลูกค้าถือไว้ */}
       <div className="grid gap-3 sm:grid-cols-3">
         <Link href="/reports/finance" className="block sm:col-span-1">
-          <Card className="h-full border-2 border-emerald-500/40 bg-emerald-500/5 transition hover:border-emerald-500/70">
+          <Card className="h-full border border-emerald-500/30 bg-emerald-500/5 transition-colors hover:border-emerald-500/60">
             <CardContent className="p-4">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <ArrowDownToLine className="h-4 w-4 text-emerald-400" /> 💰 ถอนได้จริงตอนนี้
@@ -118,7 +101,7 @@ export default async function ReportsPage() {
         </Link>
 
         <Link href="/reports/factory-payables" className="block">
-          <Card className="h-full border-2 border-amber-500/30 bg-amber-500/5 transition hover:border-amber-500/60">
+          <Card className="h-full border border-amber-500/30 bg-amber-500/5 transition-colors hover:border-amber-500/60">
             <CardContent className="p-4">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Factory className="h-4 w-4 text-amber-400" /> 💰 ต้องจ่ายโรงงาน
@@ -134,7 +117,7 @@ export default async function ReportsPage() {
         </Link>
 
         <Link href="/reports/finance" className="block">
-          <Card className="h-full border-2 border-cyan-500/30 bg-cyan-500/5 transition hover:border-cyan-500/60">
+          <Card className="h-full border border-cyan-500/30 bg-cyan-500/5 transition-colors hover:border-cyan-500/60">
             <CardContent className="p-4">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <HandCoins className="h-4 w-4 text-cyan-400" /> 🔒 ลูกค้าถือไว้
