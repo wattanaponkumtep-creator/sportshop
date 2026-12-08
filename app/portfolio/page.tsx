@@ -44,9 +44,9 @@ export default async function PortfolioPage() {
       <PublicHeader />
       <main>
         {/* Hero */}
-        <section className="bg-gradient-to-br from-orange-500/15 via-background to-rose-500/10 py-12 sm:py-16">
+        <section className="bg-gradient-to-br from-blue-600/15 via-background to-indigo-600/10 py-12 sm:py-16">
           <div className="container mx-auto max-w-6xl px-4 text-center">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/15 px-3 py-1 text-xs font-medium text-orange-300">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/15 px-3 py-1 text-xs font-medium text-blue-300">
               <Images className="h-3.5 w-3.5" /> ผลงานที่เราเคยทำ
             </div>
             <h1 className="mt-3 font-display text-3xl font-bold tracking-tight sm:text-5xl">
@@ -67,7 +67,7 @@ export default async function PortfolioPage() {
               <p className="mt-1 text-xs text-muted-foreground">เร็วๆ นี้จะมีตัวอย่างงานมาโชว์ที่นี่</p>
               <Link
                 href="/quote"
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-orange-500 to-rose-500 px-4 py-2 text-sm font-semibold text-white transition hover:shadow-lg hover:shadow-orange-500/30"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:shadow-lg hover:shadow-blue-600/30"
               >
                 ขอใบเสนอราคา <ArrowRight className="h-4 w-4" />
               </Link>
@@ -78,7 +78,7 @@ export default async function PortfolioPage() {
         </section>
 
         {/* CTA */}
-        <section className="border-t border-border/60 bg-gradient-to-br from-orange-500/10 to-rose-500/10 py-14 sm:py-20">
+        <section className="border-t border-border/60 bg-gradient-to-br from-blue-600/10 to-indigo-600/10 py-14 sm:py-20">
           <div className="container mx-auto max-w-4xl px-4 text-center">
             <h2 className="font-display text-2xl font-bold sm:text-3xl">ชอบงานแบบนี้? ทำให้ทีมคุณได้เลย</h2>
             <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground sm:text-base">
@@ -86,7 +86,7 @@ export default async function PortfolioPage() {
             </p>
             <Link
               href="/quote"
-              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-orange-500 to-rose-500 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-orange-500/50"
+              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition hover:shadow-blue-600/50"
             >
               <Sparkles className="h-5 w-5" /> ขอใบเสนอราคาฟรี
             </Link>

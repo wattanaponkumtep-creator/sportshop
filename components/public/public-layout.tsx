@@ -7,7 +7,7 @@ export async function PublicHeader() {
     <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="container mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
         <Link href="/" className="flex items-center gap-2 font-bold">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-rose-500">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600">
             <Shirt className="h-4 w-4 text-white" />
           </div>
           <span className="font-display text-base sm:text-lg">SportShop</span>
@@ -35,7 +35,7 @@ export async function PublicFooter() {
       <div className="container mx-auto grid max-w-6xl gap-6 px-4 md:grid-cols-3">
         <div>
           <div className="flex items-center gap-2 font-bold">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-rose-500">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600">
               <Shirt className="h-4 w-4 text-white" />
             </div>
             <span className="font-display text-base">{shop?.shop_name ?? "SportShop"}</span>

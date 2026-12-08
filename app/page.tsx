@@ -33,13 +33,13 @@ export default async function HomePage() {
       <PublicHeader />
       <main>
         {/* HERO */}
-        <section className="relative overflow-hidden bg-gradient-to-br from-orange-500/15 via-background to-rose-500/10 py-16 sm:py-24">
+        <section className="relative overflow-hidden bg-gradient-to-br from-blue-600/15 via-background to-indigo-600/10 py-16 sm:py-24">
           <div className="container mx-auto max-w-6xl px-4 text-center">
-            <Badge className="mb-4 bg-orange-500/15 text-orange-300 backdrop-blur">
+            <Badge className="mb-4 bg-blue-600/15 text-blue-300 backdrop-blur">
               <Sparkles className="mr-1 h-3 w-3" /> ผลิตเสื้อกีฬาคุณภาพ พิมพ์ลายซับลิเมชั่น
             </Badge>
             <h1 className="font-display text-4xl font-bold tracking-tight sm:text-6xl">
-              <span className="bg-gradient-to-r from-orange-400 via-rose-400 to-orange-400 bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-blue-400 via-indigo-400 to-blue-400 bg-clip-text text-transparent">
                 {shopName}
               </span>
               <br />
@@ -52,7 +52,7 @@ export default async function HomePage() {
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2 sm:mt-8 sm:gap-3">
               <Link
                 href="/quote"
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-orange-500 to-rose-500 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-orange-500/50 sm:text-base"
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/30 transition hover:shadow-blue-600/50 sm:text-base"
               >
                 <Sparkles className="h-4 w-4" /> ขอใบเสนอราคาฟรี <ArrowRight className="h-4 w-4" />
               </Link>
@@ -94,7 +94,7 @@ export default async function HomePage() {
               ].map((f) => (
                 <Card key={f.title} className="border-border bg-card/40">
                   <CardContent className="p-4">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-orange-500/15 text-orange-400">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600/15 text-blue-400">
                       <f.icon className="h-5 w-5" />
                     </div>
                     <h3 className="mt-3 font-semibold">{f.title}</h3>
@@ -107,7 +107,7 @@ export default async function HomePage() {
         </section>
 
         {/* FINAL CTA */}
-        <section className="border-t border-border/60 bg-gradient-to-br from-orange-500/10 to-rose-500/10 py-16 sm:py-24">
+        <section className="border-t border-border/60 bg-gradient-to-br from-blue-600/10 to-indigo-600/10 py-16 sm:py-24">
           <div className="container mx-auto max-w-4xl px-4 text-center">
             <div className="flex justify-center gap-1">
               {[1, 2, 3, 4, 5].map((i) => (
@@ -121,7 +121,7 @@ export default async function HomePage() {
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Link
                 href="/quote"
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-orange-500 to-rose-500 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-orange-500/30 transition hover:shadow-orange-500/50"
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-blue-600/30 transition hover:shadow-blue-600/50"
               >
                 <Sparkles className="h-5 w-5" /> ขอใบเสนอราคาฟรี
               </Link>

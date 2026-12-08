@@ -3,31 +3,31 @@
 @tailwind utilities;
 
 @layer base {
-  /* Light mode (default) */
+  /* Light mode (default) — ตาม brief: พื้นเทาอ่อน #F4F4F5, การ์ดขาว, ข้อความ #111, primary น้ำเงิน #2563EB */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 0 0% 9%;
+    --background: 240 5% 96%;
+    --foreground: 0 0% 7%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 9%;
+    --card-foreground: 0 0% 7%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 9%;
-    --primary: 24 95% 53%;
+    --popover-foreground: 0 0% 7%;
+    --primary: 221 83% 53%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 0 0% 96%;
+    --secondary: 240 5% 92%;
     --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96%;
-    --muted-foreground: 0 0% 42%;
-    --accent: 0 0% 95%;
+    --muted: 240 5% 94%;
+    --muted-foreground: 240 4% 46%;
+    --accent: 240 5% 92%;
     --accent-foreground: 0 0% 9%;
     --destructive: 0 84% 55%;
     --destructive-foreground: 0 0% 100%;
-    --border: 0 0% 90%;
-    --input: 0 0% 90%;
-    --ring: 24 95% 53%;
-    --radius: 0.5rem;
+    --border: 240 6% 88%;
+    --input: 240 6% 88%;
+    --ring: 221 83% 53%;
+    --radius: 0.625rem;
   }
 
-  /* Dark mode */
+  /* Dark mode — SaaS เข้ม, primary น้ำเงิน #2563EB */
   .dark {
     --background: 0 0% 4%;
     --foreground: 0 0% 98%;
@@ -35,8 +35,8 @@
     --card-foreground: 0 0% 98%;
     --popover: 0 0% 7%;
     --popover-foreground: 0 0% 98%;
-    --primary: 24 95% 53%;
-    --primary-foreground: 0 0% 98%;
+    --primary: 221 83% 58%;
+    --primary-foreground: 0 0% 100%;
     --secondary: 0 0% 14%;
     --secondary-foreground: 0 0% 98%;
     --muted: 0 0% 14%;
@@ -47,7 +47,7 @@
     --destructive-foreground: 0 0% 98%;
     --border: 0 0% 16%;
     --input: 0 0% 16%;
-    --ring: 24 95% 53%;
+    --ring: 221 83% 58%;
   }
 }
 
@@ -74,5 +74,5 @@
 @layer utilities {
   .sport-gradient { background: linear-gradient(135deg, #fafafa 0%, #f1f1f2 50%, #fafafa 100%); }
   .dark .sport-gradient { background: linear-gradient(135deg, #0a0a0a 0%, #1a1a1a 50%, #0a0a0a 100%); }
-  .sport-accent-gradient { background: linear-gradient(135deg, #f97316 0%, #ef4444 100%); }
+  .sport-accent-gradient { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); }
 }
