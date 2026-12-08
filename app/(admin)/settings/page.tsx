@@ -11,6 +11,7 @@ import { NotificationsSection } from "@/components/settings/notifications-sectio
 import { CopyLineUserId } from "@/components/settings/copy-line-user-id";
 import { ShopInfoForm } from "@/components/settings/shop-info-form";
 import { DigestRecipients } from "@/components/settings/digest-recipients";
+import { Calculator, ChevronRight } from "lucide-react";
 import type { DigestRecipient } from "@/lib/types/database";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +61,21 @@ export default async function SettingsPage() {
       </header>
 
       <ShopInfoForm initial={shopInfo ?? null} />
+
+      <Link href="/settings/pricing" className="block">
+        <Card className="transition-colors hover:border-primary/40 hover:bg-accent/30">
+          <CardContent className="flex items-center gap-3 p-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/15">
+              <Calculator className="h-5 w-5 text-primary" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">ตั้งราคา (คำนวณราคา/ใบเสนอราคา)</div>
+              <div className="text-xs text-muted-foreground">แบบเสื้อ + ราคาตามจำนวน · ค่าไซส์ใหญ่ · ออปชันเสริม · มัดจำเริ่มต้น</div>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+          </CardContent>
+        </Card>
+      </Link>
 
       {me && (
         <NotificationsSection

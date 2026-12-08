@@ -383,7 +383,72 @@ export interface ShopInfo {
   free_ship_min_qty: number;
   customer_ship_fee: number;
   line_url: string | null;
+  default_deposit_pct: number;
   updated_at: string;
+}
+
+export type QuotationStatus = "draft" | "sent" | "accepted" | "converted" | "expired" | "cancelled";
+
+export interface PricingProduct {
+  id: string;
+  name: string;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PricingTier {
+  id: string;
+  product_id: string;
+  min_qty: number;
+  max_qty: number | null;
+  unit_price: number;
+  sort_order: number;
+}
+
+export interface PricingSizeSurcharge {
+  id: string;
+  size: string;
+  surcharge: number;
+  sort_order: number;
+}
+
+export interface PricingAddon {
+  id: string;
+  name: string;
+  price: number;
+  is_active: boolean;
+  sort_order: number;
+}
+
+export interface QuotationItem {
+  label: string;
+  qty: number;
+  unit: number;
+  amount: number;
+}
+
+export interface Quotation {
+  id: string;
+  quote_code: string;
+  customer_name: string;
+  customer_phone: string | null;
+  customer_id: string | null;
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  items: QuotationItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  deposit_pct: number;
+  deposit_amount: number;
+  note: string | null;
+  valid_until: string | null;
+  status: QuotationStatus;
+  converted_job_id: string | null;
+  created_by: string | null;
+  created_at: string;
 }
 
 export interface Mockup {
@@ -458,6 +523,16 @@ type MockupsRelationships = [
   { foreignKeyName: "mockups_job_id_fkey"; columns: ["job_id"]; isOneToOne: false; referencedRelation: "jobs"; referencedColumns: ["id"] }
 ];
 
+type PricingTiersRelationships = [
+  { foreignKeyName: "pricing_tiers_product_id_fkey"; columns: ["product_id"]; isOneToOne: false; referencedRelation: "pricing_products"; referencedColumns: ["id"] }
+];
+
+type QuotationsRelationships = [
+  { foreignKeyName: "quotations_customer_id_fkey"; columns: ["customer_id"]; isOneToOne: false; referencedRelation: "customers"; referencedColumns: ["id"] },
+  { foreignKeyName: "quotations_converted_job_id_fkey"; columns: ["converted_job_id"]; isOneToOne: false; referencedRelation: "jobs"; referencedColumns: ["id"] },
+  { foreignKeyName: "quotations_created_by_fkey"; columns: ["created_by"]; isOneToOne: false; referencedRelation: "users"; referencedColumns: ["id"] }
+];
+
 export type Database = {
   public: {
     Tables: {
@@ -488,10 +563,16 @@ export type Database = {
       digest_recipients: TableDef<DigestRecipient>;
       designs: TableDef<Design>;
       customer_comments: TableDef<{ id: string; job_id: string; author_name: string | null; message: string; created_at: string }>;
+      pricing_products: TableDef<PricingProduct>;
+      pricing_tiers: TableDef<PricingTier, PricingTiersRelationships>;
+      pricing_size_surcharges: TableDef<PricingSizeSurcharge>;
+      pricing_addons: TableDef<PricingAddon>;
+      quotations: TableDef<Quotation, QuotationsRelationships>;
     };
     Views: { [_ in never]: never };
     Functions: {
       generate_job_code: { Args: Record<string, never>; Returns: string };
+      generate_quote_code: { Args: Record<string, never>; Returns: string };
       get_public_tracking: { Args: { p_token: string }; Returns: unknown };
       is_staff: { Args: Record<string, never>; Returns: boolean };
       get_mockup_for_approval: { Args: { p_token: string }; Returns: unknown };

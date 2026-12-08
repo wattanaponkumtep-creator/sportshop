@@ -1,4 +1,4 @@
-import type { ChannelType, FactoryJobStatus, FileKind, JobStatus, MockupStatus, PaymentType, PriorityLevel, ShipmentStatus } from "@/lib/types/database";
+import type { ChannelType, FactoryJobStatus, FileKind, JobStatus, MockupStatus, PaymentType, PriorityLevel, QuotationStatus, ShipmentStatus } from "@/lib/types/database";
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   received: "รับงาน",
@@ -64,6 +64,24 @@ export const PRIORITY_BANNER: Record<PriorityLevel, string> = {
   normal: "🟢 งานปกติ",
   urgent: "🟠⚠️ งานด่วน — รบกวนเร่งให้หน่อยครับ ⚠️🟠",
   rush: "🔴🚨 ด่วนมาก!! ต้องรีบที่สุด 🚨🔴",
+};
+
+export const QUOTATION_STATUS_LABEL: Record<QuotationStatus, string> = {
+  draft: "ฉบับร่าง",
+  sent: "ส่งลูกค้าแล้ว",
+  accepted: "ลูกค้าตกลง",
+  converted: "เปิดเป็นงานแล้ว",
+  expired: "หมดอายุ",
+  cancelled: "ยกเลิก",
+};
+
+export const QUOTATION_STATUS_COLOR: Record<QuotationStatus, string> = {
+  draft: "bg-slate-500/20 text-slate-200 border-slate-500/40",
+  sent: "bg-blue-500/20 text-blue-200 border-blue-500/40",
+  accepted: "bg-amber-500/20 text-amber-200 border-amber-500/40",
+  converted: "bg-emerald-500/20 text-emerald-200 border-emerald-500/40",
+  expired: "bg-zinc-500/20 text-zinc-300 border-zinc-500/40",
+  cancelled: "bg-red-500/20 text-red-200 border-red-500/40",
 };
 
 export const FACTORY_STATUS_LABEL: Record<FactoryJobStatus, string> = {

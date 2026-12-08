@@ -5,6 +5,8 @@ import {
   LayoutDashboard,
   Briefcase,
   FileText,
+  Calculator,
+  ReceiptText,
   Users,
   Images,
   Wallet,
@@ -34,6 +36,8 @@ const NAV_GROUPS: NavGroup[] = [
     label: "งานขาย",
     items: [
       { href: "/jobs", label: "งาน / JOBs", icon: Briefcase },
+      { href: "/pricing", label: "คำนวณราคา", icon: Calculator },
+      { href: "/quotations", label: "ใบเสนอราคา", icon: ReceiptText },
       { href: "/inquiries", label: "ใบขอราคา", icon: FileText },
       { href: "/customers", label: "ลูกค้า", icon: Users },
       { href: "/gallery", label: "แกลเลอรีผลงาน", icon: Images },
