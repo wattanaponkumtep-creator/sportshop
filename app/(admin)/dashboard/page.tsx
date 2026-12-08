@@ -11,6 +11,7 @@ import { FollowupSuggestions } from "@/components/admin/followup-suggestions";
 import { BankBalanceCard } from "@/components/admin/bank-balance-card";
 import { getCashPosition } from "@/lib/reports/cash-position";
 import { r2PublicUrl } from "@/lib/storage/r2";
+import { netAmount, paymentStatus } from "@/lib/jobs/payment-status";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export default async function DashboardPage() {
     supabase.from("factories").select("*", { count: "exact", head: true }).eq("is_active", true),
     supabase
       .from("jobs")
-      .select("id, job_code, job_label, status, priority, quantity, sale_price, due_date, customers(name)")
+      .select("id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, due_date, customers(name)")
       .order("created_at", { ascending: false })
       .limit(200),
     supabase
@@ -46,9 +47,28 @@ export default async function DashboardPage() {
   for (const path of latestMockupByJob.values()) {
     signedUrlMap.set(path, r2PublicUrl(path));
   }
+  // รวมยอดเงินที่รับแล้วต่องาน → คำนวณสถานะเงินโชว์บนการ์ด Kanban
+  const jobIds = (jobs ?? []).map((j) => j.id as string);
+  const paidByJob = new Map<string, number>();
+  if (jobIds.length > 0) {
+    const { data: pays } = await supabase.from("payments").select("job_id, type, amount").in("job_id", jobIds);
+    for (const p of (pays ?? []) as { job_id: string; type: string; amount: number }[]) {
+      paidByJob.set(p.job_id, (paidByJob.get(p.job_id) ?? 0) + (p.type === "refund" ? -Number(p.amount) : Number(p.amount)));
+    }
+  }
+
   const jobsWithThumb = (jobs ?? []).map((j) => {
     const path = latestMockupByJob.get(j.id as string);
-    return { ...j, thumbnail_url: path ? signedUrlMap.get(path) ?? null : null };
+    const net = netAmount(j as { sale_price?: number; discount?: number; customer_shipping_fee?: number });
+    const paid = paidByJob.get(j.id as string) ?? 0;
+    const pay_status =
+      j.status === "cancelled" || net <= 0 ? null : paymentStatus(net, paid);
+    return {
+      ...j,
+      thumbnail_url: path ? signedUrlMap.get(path) ?? null : null,
+      pay_status,
+      pay_remaining: Math.max(0, net - paid),
+    };
   });
 
   const monthSale = jobsWithThumb

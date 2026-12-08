@@ -1,6 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
-import { PanelLeft, PanelLeftClose, Menu } from "lucide-react";
+import { PanelLeft, PanelLeftClose, Menu, Search } from "lucide-react";
 import { useSidebar } from "./sidebar-context";
 import { NotificationBell } from "./notification-bell";
 import { ThemeToggle } from "./theme-toggle";
@@ -64,6 +64,17 @@ export function Topbar({ alerts }: { alerts: Alert[] }) {
       <h2 className="truncate text-base font-semibold md:text-lg">{title}</h2>
 
       <div className="ml-auto flex items-center gap-1">
+        {/* ค้นหาทั้งระบบ — ไปที่หน้างานพร้อมคำค้น */}
+        <form action="/jobs" className="relative hidden sm:block">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            name="q"
+            type="search"
+            placeholder="ค้นหางาน / ลูกค้า..."
+            aria-label="ค้นหาทั้งระบบ"
+            className="h-9 w-44 rounded-md border border-input bg-background pl-8 pr-3 text-sm outline-none transition-[width,border-color] focus:w-60 focus:border-primary"
+          />
+        </form>
         <ThemeToggle />
         <NotificationBell alerts={alerts} />
       </div>

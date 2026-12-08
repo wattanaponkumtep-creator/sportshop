@@ -31,6 +31,14 @@ type KanbanJob = {
   due_date: string | null;
   customers?: { name: string } | { name: string }[] | null;
   thumbnail_url?: string | null;
+  pay_status?: "unpaid" | "partial" | "paid" | null;
+  pay_remaining?: number;
+};
+
+const PAY_CHIP: Record<"unpaid" | "partial" | "paid", { label: string; className: string }> = {
+  paid: { label: "จ่ายครบ", className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+  partial: { label: "ค้างชำระ", className: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400" },
+  unpaid: { label: "ยังไม่จ่าย", className: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400" },
 };
 
 export function KanbanBoard({ initialJobs }: { initialJobs: KanbanJob[] }) {
@@ -154,9 +162,23 @@ function KanbanCard({ job }: { job: KanbanJob }) {
               <span>{job.quantity} ตัว</span>
               <span className="tabular-nums">{formatBaht(Number(job.sale_price))}</span>
             </div>
-            {job.due_date && (
-              <div className="text-[11px] text-muted-foreground">📅 {formatDateShort(job.due_date)}</div>
-            )}
+            <div className="flex items-center justify-between gap-1">
+              {job.due_date ? (
+                <span className="text-[11px] text-muted-foreground">📅 {formatDateShort(job.due_date)}</span>
+              ) : (
+                <span />
+              )}
+              {job.pay_status && (
+                <Badge
+                  variant="outline"
+                  className={cn("h-5 px-1.5 text-[10px] font-medium", PAY_CHIP[job.pay_status].className)}
+                >
+                  {job.pay_status === "partial" && job.pay_remaining
+                    ? `ค้าง ${formatBaht(job.pay_remaining)}`
+                    : PAY_CHIP[job.pay_status].label}
+                </Badge>
+              )}
+            </div>
           </CardContent>
         </Card>
       </Link>

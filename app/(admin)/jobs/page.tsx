@@ -8,6 +8,7 @@ import { JOB_STATUS_COLOR, JOB_STATUS_LABEL, PRIORITY_COLOR, PRIORITY_LABEL } fr
 import { formatBaht, formatDateTH } from "@/lib/utils";
 import { Plus, Calendar, AlertTriangle } from "lucide-react";
 import { JobsFilterBar } from "@/components/jobs/jobs-filter-bar";
+import { JobsExportButton } from "@/components/jobs/jobs-export-button";
 import { PaymentStatusChip } from "@/components/jobs/payment-status-chip";
 import { netAmount, paymentStatus, type PayStatus } from "@/lib/jobs/payment-status";
 import type { JobStatus, PriorityLevel } from "@/lib/types/database";
@@ -144,6 +145,26 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const { data: factories } = await supabase.from("factories").select("id, name").order("name");
   const todayISO = new Date().toISOString().slice(0, 10);
 
+  // แถวสำหรับ export Excel (ตามที่กรองอยู่)
+  const PAY_LABEL: Record<string, string> = { paid: "เก็บครบ", partial: "เก็บบางส่วน", unpaid: "ยังไม่เก็บ", none: "-" };
+  const exportRows = jobs.map((j) => {
+    const fin = jobFinance(j);
+    const pi = payInfo(j);
+    return {
+      JOB: j.job_code as string,
+      ลูกค้า: (j.customers as { name: string } | null)?.name ?? "-",
+      สถานะ: JOB_STATUS_LABEL[j.status as JobStatus],
+      ความสำคัญ: PRIORITY_LABEL[j.priority as PriorityLevel],
+      จำนวน: Number(j.quantity ?? 0),
+      ยอดขาย: fin.net,
+      ต้นทุน: fin.totalCost,
+      กำไร: fin.profit,
+      การเงิน: PAY_LABEL[pi.st] ?? "-",
+      คงเหลือ: pi.remaining,
+      กำหนดส่ง: (j.due_date as string) ?? "",
+    };
+  });
+
   return (
     <div className="container space-y-4 p-3 sm:space-y-6 sm:p-4 md:p-8">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -151,9 +172,12 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           <h1 className="text-2xl font-bold tracking-tight md:text-3xl">งาน / JOBs</h1>
           <p className="text-sm text-muted-foreground">รายการงานทั้งหมดของร้าน · พบ {jobs.length} รายการ</p>
         </div>
-        <Button asChild>
-          <Link href="/jobs/new"><Plus className="h-4 w-4" /> เปิด JOB ใหม่</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <JobsExportButton rows={exportRows} />
+          <Button asChild>
+            <Link href="/jobs/new"><Plus className="h-4 w-4" /> เปิด JOB ใหม่</Link>
+          </Button>
+        </div>
       </header>
 
       <Card>

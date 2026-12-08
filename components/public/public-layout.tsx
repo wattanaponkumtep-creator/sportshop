@@ -3,6 +3,10 @@ import { Shirt, Phone, Mail, MapPin } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/server";
 
 export async function PublicHeader() {
+  const supabase = createServiceClient();
+  const { data } = await supabase.from("shop_info").select("shop_name").eq("id", 1).limit(1);
+  const shopName = (data?.[0] as { shop_name: string | null } | undefined)?.shop_name ?? "SportShop";
+
   return (
     <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="container mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
@@ -10,7 +14,7 @@ export async function PublicHeader() {
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600">
             <Shirt className="h-4 w-4 text-white" />
           </div>
-          <span className="font-display text-base sm:text-lg">SportShop</span>
+          <span className="font-display text-base sm:text-lg">{shopName}</span>
         </Link>
         <nav className="flex items-center gap-1 text-sm sm:gap-3">
           <Link href="/portfolio" className="rounded-md px-2 py-1.5 font-medium text-muted-foreground transition hover:text-foreground sm:px-3">
