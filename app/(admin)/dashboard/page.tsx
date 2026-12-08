@@ -2,16 +2,18 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Briefcase, Users, Factory, TrendingUp, Plus, ArrowRight, AlertTriangle } from "lucide-react";
-import { cn, formatBaht } from "@/lib/utils";
+import { Briefcase, Users, Clock, Plus, ArrowRight, AlertTriangle } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { KanbanBoard } from "@/components/jobs/kanban-board";
 import { DailyChecklist } from "@/components/admin/daily-checklist";
 import { DailySchedule } from "@/components/admin/daily-schedule";
 import { FollowupSuggestions } from "@/components/admin/followup-suggestions";
-import { BankBalanceCard } from "@/components/admin/bank-balance-card";
+import { CashCommandCenter } from "@/components/admin/cash-command-center";
+import { JobsStatusBar } from "@/components/jobs/jobs-status-bar";
 import { getCashPosition } from "@/lib/reports/cash-position";
 import { r2PublicUrl } from "@/lib/storage/r2";
 import { netAmount, paymentStatus } from "@/lib/jobs/payment-status";
+import type { JobStatus } from "@/lib/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +22,10 @@ export default async function DashboardPage() {
 
   const todayISO = new Date().toISOString().slice(0, 10);
 
-  const [cash, { count: jobCount }, { count: customerCount }, { count: factoryCount }, { data: jobs }, { data: mockups }] = await Promise.all([
+  const [cash, { count: jobCount }, { count: customerCount }, { data: jobs }, { data: mockups }] = await Promise.all([
     getCashPosition(),
     supabase.from("jobs").select("*", { count: "exact", head: true }).neq("status", "completed").neq("status", "cancelled"),
     supabase.from("customers").select("*", { count: "exact", head: true }),
-    supabase.from("factories").select("*", { count: "exact", head: true }).eq("is_active", true),
     supabase
       .from("jobs")
       .select("id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, due_date, customers(name), assignee, assignee_user:users!jobs_assignee_fkey(name)")
@@ -47,6 +48,7 @@ export default async function DashboardPage() {
   for (const path of latestMockupByJob.values()) {
     signedUrlMap.set(path, r2PublicUrl(path));
   }
+
   // รวมยอดเงินที่รับแล้วต่องาน → คำนวณสถานะเงินโชว์บนการ์ด Kanban
   const jobIds = (jobs ?? []).map((j) => j.id as string);
   const paidByJob = new Map<string, number>();
@@ -74,16 +76,26 @@ export default async function DashboardPage() {
     };
   });
 
-  const monthSale = jobsWithThumb
-    .filter((j) => j.status !== "cancelled")
-    .reduce((sum, j) => sum + Number(j.sale_price ?? 0), 0);
-
+  // นับงานตามสถานะ (สำหรับแถบสรุป) + งานเลยกำหนด + รออนุมัติแบบ
+  const statusCounts: Record<string, number> = {};
+  for (const j of jobsWithThumb) {
+    const s = j.status as string;
+    statusCounts[s] = (statusCounts[s] ?? 0) + 1;
+  }
+  const awaitingApprovalCount = statusCounts["awaiting_approval"] ?? 0;
   const overdueCount = jobsWithThumb.filter(
     (j) => j.due_date && j.due_date < todayISO && !["completed", "shipped", "cancelled"].includes(j.status as string)
   ).length;
 
+  const kpis = [
+    { label: "งานกำลังทำ", value: jobCount ?? 0, icon: Briefcase, accent: "#2563eb", href: "/jobs" },
+    { label: "เลยกำหนดส่ง", value: overdueCount, icon: AlertTriangle, accent: "#e24b4a", href: "/jobs?overdue=true" },
+    { label: "รออนุมัติแบบ", value: awaitingApprovalCount, icon: Clock, accent: "#d97706", href: "/jobs?status=awaiting_approval" },
+    { label: "ลูกค้าทั้งหมด", value: customerCount ?? 0, icon: Users, accent: "#1d9e75", href: "/customers" },
+  ];
+
   return (
-    <div className="container space-y-4 p-3 sm:space-y-6 sm:p-4 md:p-8">
+    <div className="container space-y-5 p-3 duration-500 animate-in fade-in sm:p-4 md:p-8">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs uppercase tracking-wider text-muted-foreground">ภาพรวมร้าน</p>
@@ -99,50 +111,54 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      {/* Bento overview — การ์ดเงินเป็นบล็อกใหญ่ + ตัวเลขสำคัญ 4 ใบ */}
-      <section className="grid grid-cols-2 gap-2 duration-500 animate-in fade-in sm:gap-3 lg:grid-cols-4">
-        <div className="col-span-2 lg:row-span-2">
-          <BankBalanceCard
-            hero
-            effectiveCash={cash.effectiveCash}
-            cashOnHand={cash.cashOnHand}
-            savedBalance={cash.savedBalance}
-            savedBalanceAt={cash.savedBalanceAt}
-            deltaIn={cash.deltaIn}
-            deltaOut={cash.deltaOut}
-            factoryPayable={cash.factoryPayable}
-            withdrawableNow={cash.withdrawableNow}
-          />
-        </div>
-        <StatCard label="งานที่กำลังทำ" value={jobCount ?? 0} icon={Briefcase} accent="orange" href="/jobs" />
-        <StatCard label="ลูกค้าทั้งหมด" value={customerCount ?? 0} icon={Users} accent="blue" href="/customers" />
-        <StatCard label="โรงงานใช้งาน" value={factoryCount ?? 0} icon={Factory} accent="purple" href="/factories" />
-        <StatCard label="ยอดขายรวม" value={formatBaht(monthSale)} icon={TrendingUp} accent="emerald" href="/reports" />
+      {/* ===== ศูนย์ควบคุมเงินสด — พระเอกบนสุด ===== */}
+      <CashCommandCenter
+        effectiveCash={cash.effectiveCash}
+        savedBalance={cash.savedBalance}
+        savedBalanceAt={cash.savedBalanceAt}
+        deltaIn={cash.deltaIn}
+        deltaOut={cash.deltaOut}
+        factoryPayable={cash.factoryPayable}
+        withdrawableNow={cash.withdrawableNow}
+        outstandingReceivable={cash.outstandingReceivable}
+      />
+
+      {/* ===== ตัวเลขสำคัญ 4 ช่อง ===== */}
+      <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+        {kpis.map((k) => (
+          <Link key={k.label} href={k.href} className="block">
+            <Card
+              className="h-full border-t-[3px] transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40"
+              style={{ borderTopColor: k.accent }}
+            >
+              <CardContent className="p-3 sm:p-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ backgroundColor: `${k.accent}1a` }}>
+                    <k.icon className="h-5 w-5" style={{ color: k.accent }} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] text-muted-foreground sm:text-xs">{k.label}</div>
+                    <div className={cn("mt-0.5 truncate text-xl font-bold sm:text-2xl", k.value === 0 && "text-muted-foreground")}>{k.value}</div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
+        ))}
       </section>
 
-      {overdueCount > 0 && (
-        <Link href="/jobs?overdue=true">
-          <Card className="border-destructive/30 bg-destructive/5 transition hover:border-destructive/60">
-            <CardContent className="flex items-center gap-3 p-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-destructive/10">
-                <AlertTriangle className="h-5 w-5 text-destructive" />
-              </div>
-              <div className="flex-1">
-                <div className="font-semibold">⚠️ มี {overdueCount} งานเลยกำหนดส่ง</div>
-                <div className="text-xs text-muted-foreground">คลิกเพื่อดูรายการทั้งหมด</div>
-              </div>
-              <ArrowRight className="h-5 w-5 text-muted-foreground" />
-            </CardContent>
-          </Card>
-        </Link>
-      )}
+      {/* ===== งาน ===== */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold sm:text-lg">สถานะงานทั้งหมด</h2>
+          <Link href="/jobs" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            ดูทั้งหมด <ArrowRight className="h-3 w-3" />
+          </Link>
+        </div>
+        <JobsStatusBar counts={statusCounts} />
+      </section>
 
       <FollowupSuggestions />
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        <DailyChecklist />
-        <DailySchedule />
-      </div>
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -153,46 +169,12 @@ export default async function DashboardPage() {
         </div>
         <KanbanBoard initialJobs={jobsWithThumb} />
       </section>
+
+      {/* ===== วันนี้ ===== */}
+      <div className="grid gap-3 lg:grid-cols-2">
+        <DailyChecklist />
+        <DailySchedule />
+      </div>
     </div>
   );
-}
-
-const ACCENTS = {
-  orange: { bg: "bg-orange-500/10", text: "text-orange-400", ring: "ring-orange-500/20" },
-  blue: { bg: "bg-blue-500/10", text: "text-blue-400", ring: "ring-blue-500/20" },
-  purple: { bg: "bg-purple-500/10", text: "text-purple-400", ring: "ring-purple-500/20" },
-  emerald: { bg: "bg-emerald-500/10", text: "text-emerald-400", ring: "ring-emerald-500/20" },
-} as const;
-
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  accent,
-  href,
-}: {
-  label: string;
-  value: string | number;
-  icon: React.ComponentType<{ className?: string }>;
-  accent: keyof typeof ACCENTS;
-  href?: string;
-}) {
-  const a = ACCENTS[accent];
-  const inner = (
-    <Card className="h-full transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40">
-      <CardContent className="p-3 sm:p-4">
-        <div className="flex items-center gap-2.5">
-          <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", a.bg)}>
-            <Icon className={cn("h-5 w-5", a.text)} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] text-muted-foreground sm:text-xs">{label}</div>
-            <div className="mt-0.5 truncate text-base font-bold sm:text-xl">{value}</div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-  if (href) return <Link href={href} className="block h-full">{inner}</Link>;
-  return inner;
 }
