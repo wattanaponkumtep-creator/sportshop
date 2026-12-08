@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { r2PublicUrl } from "@/lib/storage/r2";
 import { cn } from "@/lib/utils";
-import { Images, ArrowRight } from "lucide-react";
+import { Images, ArrowRight, ExternalLink } from "lucide-react";
 import type { MockupStatus } from "@/lib/types/database";
 
 export const dynamic = "force-dynamic";
@@ -70,14 +70,23 @@ export default async function GalleryPage() {
 
   return (
     <div className="container space-y-6 p-3 duration-500 animate-in fade-in sm:p-4 md:p-8">
-      <header>
-        <p className="text-xs uppercase tracking-wider text-muted-foreground">ผลงานที่เคยทำ</p>
-        <h1 className="mt-0.5 flex items-center gap-2 text-2xl font-bold tracking-tight md:text-3xl">
-          <Images className="h-6 w-6 text-primary" /> แกลเลอรีผลงาน
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          รวมม็อกอัพงานที่เคยทำ — แตะที่รูปเพื่อเปิดงานนั้น ({tiles.length} งาน)
-        </p>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-xs uppercase tracking-wider text-muted-foreground">ผลงานที่เคยทำ</p>
+          <h1 className="mt-0.5 flex items-center gap-2 text-2xl font-bold tracking-tight md:text-3xl">
+            <Images className="h-6 w-6 text-primary" /> แกลเลอรีผลงาน
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            รวมม็อกอัพงานที่เคยทำ — แตะที่รูปเพื่อเปิดงานนั้น ({tiles.length} งาน)
+          </p>
+        </div>
+        <Link
+          href="/portfolio"
+          target="_blank"
+          className="inline-flex shrink-0 items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+        >
+          <ExternalLink className="h-4 w-4" /> เปิดหน้าสาธารณะ (ส่งให้ลูกค้า)
+        </Link>
       </header>
 
       {tiles.length === 0 ? (
