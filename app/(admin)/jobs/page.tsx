@@ -16,7 +16,7 @@ import type { JobStatus, PriorityLevel } from "@/lib/types/database";
 export const dynamic = "force-dynamic";
 
 const JOB_LIST_SELECT =
-  "id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, cost, shipping_cost, other_cost, due_date, created_at, product_type, customer_id, factory_id, customers(name)";
+  "id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, cost, shipping_cost, other_cost, due_date, created_at, product_type, customer_id, factory_id, customers(name), assignee_user:users!jobs_assignee_fkey(name)";
 
 // คำนวณกำไรต่องาน: (ยอดขาย − ส่วนลด) − (ต้นทุนโรงงาน + ค่าส่ง + ค่าอื่น)
 function jobFinance(j: {
@@ -150,11 +150,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const exportRows = jobs.map((j) => {
     const fin = jobFinance(j);
     const pi = payInfo(j);
+    const au = (j as { assignee_user?: { name: string | null } | { name: string | null }[] | null }).assignee_user;
+    const assigneeUser = Array.isArray(au) ? au[0] : au;
     return {
       JOB: j.job_code as string,
       ลูกค้า: (j.customers as { name: string } | null)?.name ?? "-",
       สถานะ: JOB_STATUS_LABEL[j.status as JobStatus],
       ความสำคัญ: PRIORITY_LABEL[j.priority as PriorityLevel],
+      ผู้รับผิดชอบ: assigneeUser?.name ?? "-",
       จำนวน: Number(j.quantity ?? 0),
       ยอดขาย: fin.net,
       ต้นทุน: fin.totalCost,

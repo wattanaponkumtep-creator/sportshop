@@ -8,6 +8,7 @@ import { ArrowLeft } from "lucide-react";
 import { JOB_STATUS_COLOR, JOB_STATUS_LABEL, PRIORITY_COLOR, PRIORITY_LABEL } from "@/lib/constants";
 import { formatDateTH } from "@/lib/utils";
 import { JobStatusSelect } from "@/components/jobs/job-status-select";
+import { JobAssigneeSelect } from "@/components/jobs/job-assignee-select";
 import { JobDetailsPanel } from "@/components/jobs/job-details-panel";
 import { JobItemsEditor } from "@/components/jobs/job-items-editor";
 import { JobFiles } from "@/components/jobs/job-files";
@@ -72,6 +73,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     { data: shopInfoRows },
     { data: claims },
     { data: optionPresets },
+    { data: members },
   ] = await Promise.all([
     supabase.from("job_items").select("*").eq("job_id", id).order("position"),
     supabase.from("job_files").select("*").eq("job_id", id).order("created_at", { ascending: false }),
@@ -88,6 +90,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     supabase.from("shop_info").select("shop_name, phone, bank_info, charge_customer_shipping, free_ship_min_qty, customer_ship_fee").eq("id", 1).limit(1),
     supabase.from("claims").select("*").eq("job_id", id).order("created_at", { ascending: false }),
     supabase.from("production_option_presets").select("label").order("created_at", { ascending: true }),
+    supabase.from("users").select("id, name, email").eq("is_active", true).order("name"),
   ]);
 
   // ค่า "แบบคอ" ที่เคยใช้ (รวมทุกงาน) — ใช้เป็นตัวช่วยกรอก + จำไว้ให้เลือกซ้ำ
@@ -157,6 +160,11 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         </div>
         <div className="flex flex-wrap gap-2">
           <JobStatusSelect jobId={job.id} currentStatus={job.status} />
+          <JobAssigneeSelect
+            jobId={job.id}
+            currentAssignee={(job as { assignee: string | null }).assignee}
+            members={(members ?? []) as { id: string; name: string | null; email: string }[]}
+          />
           <QuickContact
             customerName={customer?.name ?? ""}
             phone={customer?.phone ?? null}

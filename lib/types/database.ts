@@ -216,6 +216,7 @@ export interface Job {
   track_token: string;
   note: string | null;
   created_by: string | null;
+  assignee: string | null;
   created_at: string;
   updated_at: string;
   layout_progress: number;
@@ -381,6 +382,7 @@ export interface ShopInfo {
   charge_customer_shipping: boolean;
   free_ship_min_qty: number;
   customer_ship_fee: number;
+  line_url: string | null;
   updated_at: string;
 }
 
@@ -419,7 +421,8 @@ type TableDef<Row, Rels extends Relationship[] = []> = {
 type JobsRelationships = [
   { foreignKeyName: "jobs_customer_id_fkey"; columns: ["customer_id"]; isOneToOne: false; referencedRelation: "customers"; referencedColumns: ["id"] },
   { foreignKeyName: "jobs_factory_id_fkey"; columns: ["factory_id"]; isOneToOne: false; referencedRelation: "factories"; referencedColumns: ["id"] },
-  { foreignKeyName: "jobs_created_by_fkey"; columns: ["created_by"]; isOneToOne: false; referencedRelation: "users"; referencedColumns: ["id"] }
+  { foreignKeyName: "jobs_created_by_fkey"; columns: ["created_by"]; isOneToOne: false; referencedRelation: "users"; referencedColumns: ["id"] },
+  { foreignKeyName: "jobs_assignee_fkey"; columns: ["assignee"]; isOneToOne: false; referencedRelation: "users"; referencedColumns: ["id"] }
 ];
 
 type CustomerChannelsRelationships = [

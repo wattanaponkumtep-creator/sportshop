@@ -27,7 +27,7 @@ export default async function DashboardPage() {
     supabase.from("factories").select("*", { count: "exact", head: true }).eq("is_active", true),
     supabase
       .from("jobs")
-      .select("id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, due_date, customers(name)")
+      .select("id, job_code, job_label, status, priority, quantity, sale_price, discount, customer_shipping_fee, due_date, customers(name), assignee, assignee_user:users!jobs_assignee_fkey(name)")
       .order("created_at", { ascending: false })
       .limit(200),
     supabase
@@ -63,11 +63,14 @@ export default async function DashboardPage() {
     const paid = paidByJob.get(j.id as string) ?? 0;
     const pay_status =
       j.status === "cancelled" || net <= 0 ? null : paymentStatus(net, paid);
+    const au = (j as { assignee_user?: { name: string | null } | { name: string | null }[] | null }).assignee_user;
+    const assigneeUser = Array.isArray(au) ? au[0] : au;
     return {
       ...j,
       thumbnail_url: path ? signedUrlMap.get(path) ?? null : null,
       pay_status,
       pay_remaining: Math.max(0, net - paid),
+      assignee_name: assigneeUser?.name ?? null,
     };
   });
 

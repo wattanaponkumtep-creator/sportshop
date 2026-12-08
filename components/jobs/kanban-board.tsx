@@ -33,6 +33,7 @@ type KanbanJob = {
   thumbnail_url?: string | null;
   pay_status?: "unpaid" | "partial" | "paid" | null;
   pay_remaining?: number;
+  assignee_name?: string | null;
 };
 
 const PAY_CHIP: Record<"unpaid" | "partial" | "paid", { label: string; className: string }> = {
@@ -158,6 +159,14 @@ function KanbanCard({ job }: { job: KanbanJob }) {
               <div className="truncate text-xs font-medium text-foreground">{job.job_label}</div>
             )}
             <div className="truncate text-xs text-muted-foreground">👤 {customer?.name ?? "-"}</div>
+            {job.assignee_name && (
+              <div className="flex items-center gap-1 text-[11px] text-primary">
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold">
+                  {job.assignee_name.trim().charAt(0).toUpperCase()}
+                </span>
+                <span className="truncate">{job.assignee_name}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-[11px] text-muted-foreground">
               <span>{job.quantity} ตัว</span>
               <span className="tabular-nums">{formatBaht(Number(job.sale_price))}</span>

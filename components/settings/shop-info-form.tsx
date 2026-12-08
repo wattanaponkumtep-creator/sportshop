@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Store, Save, Loader2, Wallet, Info, Truck } from "lucide-react";
+import { Store, Save, Loader2, Wallet, Info, Truck, MessageCircle } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { updateShopInfo } from "@/app/(admin)/settings/actions";
 import { formatBaht } from "@/lib/utils";
@@ -21,6 +21,7 @@ type ShopInfo = {
   charge_customer_shipping?: boolean;
   free_ship_min_qty?: number;
   customer_ship_fee?: number;
+  line_url?: string | null;
 };
 
 const BANK_INFO_PLACEHOLDER = `🏦 ธนาคารกสิกรไทย (KBANK)
@@ -37,6 +38,7 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [email, setEmail] = useState(initial?.email ?? "");
   const [taxId, setTaxId] = useState(initial?.tax_id ?? "");
+  const [lineUrl, setLineUrl] = useState(initial?.line_url ?? "");
   const [bankInfo, setBankInfo] = useState(initial?.bank_info ?? "");
   const [chargeShip, setChargeShip] = useState(initial?.charge_customer_shipping ?? false);
   const [minQty, setMinQty] = useState(String(initial?.free_ship_min_qty ?? 50));
@@ -56,6 +58,7 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
         phone: phone || null,
         email: email || null,
         tax_id: taxId || null,
+        line_url: lineUrl.trim() || null,
         bank_info: bankInfo || null,
         charge_customer_shipping: chargeShip,
         free_ship_min_qty: Math.max(1, Number(minQty) || 50),
@@ -117,6 +120,24 @@ export function ShopInfoForm({ initial }: { initial: ShopInfo | null }) {
             rows={2}
             placeholder="123 ถนนสุขุมวิท แขวงคลองเตย เขตคลองเตย กรุงเทพฯ 10110"
           />
+        </div>
+
+        {/* LINE OA link — ปุ่มทักแชทหน้าร้าน */}
+        <div className="space-y-1.5">
+          <Label htmlFor="line_url" className="inline-flex items-center gap-1.5">
+            <MessageCircle className="h-4 w-4 text-green-500" /> ลิงก์ LINE (ปุ่มทักแชทหน้าร้าน)
+          </Label>
+          <Input
+            id="line_url"
+            type="url"
+            inputMode="url"
+            value={lineUrl}
+            onChange={(e) => setLineUrl(e.target.value)}
+            placeholder="https://lin.ee/xxxxxxx"
+          />
+          <p className="text-[11px] text-muted-foreground">
+            ลิงก์เพิ่มเพื่อน LINE OA — เอามาจาก LINE OA Manager → ตั้งค่า → ลิงก์เพิ่มเพื่อน (เว้นว่าง = ไม่โชว์ปุ่ม LINE หน้าร้าน)
+          </p>
         </div>
 
         {/* Bank info — highlighted as important */}

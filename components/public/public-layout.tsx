@@ -1,11 +1,13 @@
 import Link from "next/link";
-import { Shirt, Phone, Mail, MapPin } from "lucide-react";
+import { Shirt, Phone, Mail, MapPin, MessageCircle } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/server";
 
 export async function PublicHeader() {
   const supabase = createServiceClient();
-  const { data } = await supabase.from("shop_info").select("shop_name").eq("id", 1).limit(1);
-  const shopName = (data?.[0] as { shop_name: string | null } | undefined)?.shop_name ?? "SportShop";
+  const { data } = await supabase.from("shop_info").select("shop_name, line_url").eq("id", 1).limit(1);
+  const shop = data?.[0] as { shop_name: string | null; line_url: string | null } | undefined;
+  const shopName = shop?.shop_name ?? "SportShop";
+  const lineUrl = shop?.line_url ?? null;
 
   return (
     <header className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
@@ -20,6 +22,16 @@ export async function PublicHeader() {
           <Link href="/portfolio" className="rounded-md px-2 py-1.5 font-medium text-muted-foreground transition hover:text-foreground sm:px-3">
             ผลงาน
           </Link>
+          {lineUrl && (
+            <a
+              href={lineUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#06C755] px-3 py-1.5 font-medium text-white transition hover:bg-[#05b34c] sm:px-4"
+            >
+              <MessageCircle className="h-4 w-4" /> LINE
+            </a>
+          )}
           <Link href="/quote" className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground transition hover:bg-primary/90 sm:px-4">
             ขอใบเสนอราคา
           </Link>
@@ -31,8 +43,8 @@ export async function PublicHeader() {
 
 export async function PublicFooter() {
   const supabase = createServiceClient();
-  const { data } = await supabase.from("shop_info").select("shop_name, address, phone, email").eq("id", 1).limit(1);
-  const shop = data?.[0] as { shop_name: string | null; address: string | null; phone: string | null; email: string | null } | undefined;
+  const { data } = await supabase.from("shop_info").select("shop_name, address, phone, email, line_url").eq("id", 1).limit(1);
+  const shop = data?.[0] as { shop_name: string | null; address: string | null; phone: string | null; email: string | null; line_url: string | null } | undefined;
 
   return (
     <footer className="mt-16 border-t border-border/60 bg-muted/30 py-8">
@@ -68,6 +80,14 @@ export async function PublicFooter() {
               <li className="flex items-center gap-2">
                 <Mail className="h-3.5 w-3.5" />
                 <a href={`mailto:${shop.email}`} className="hover:text-foreground">{shop.email}</a>
+              </li>
+            )}
+            {shop?.line_url && (
+              <li className="flex items-center gap-2">
+                <MessageCircle className="h-3.5 w-3.5 text-[#06C755]" />
+                <a href={shop.line_url} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+                  แชทผ่าน LINE
+                </a>
               </li>
             )}
             {shop?.address && (

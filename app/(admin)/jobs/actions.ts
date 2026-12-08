@@ -158,6 +158,19 @@ export async function updateJobStatus(jobId: string, status: JobStatus) {
   return { ok: true as const };
 }
 
+export async function updateJobAssignee(jobId: string, assignee: string | null) {
+  const supabase = await createClient();
+  // assignee = user id หรือ null (ยกเลิกมอบหมาย)
+  const value = assignee && assignee.trim() ? assignee.trim() : null;
+  const { error } = await supabase.from("jobs").update({ assignee: value }).eq("id", jobId);
+  if (error) return { ok: false as const, error: error.message };
+
+  revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/jobs");
+  revalidatePath("/dashboard");
+  return { ok: true as const };
+}
+
 export async function addProductionOptionPreset(label: string) {
   const supabase = await createClient();
   const clean = label.trim();
