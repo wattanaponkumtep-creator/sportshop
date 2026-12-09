@@ -76,7 +76,7 @@ export function AiAssistant({ configured }: { configured: boolean }) {
             {isPending ? "AI กำลังคิด..." : "ให้ AI ช่วย"}
           </Button>
           {!configured && (
-            <p className="text-xs text-amber-400">* ต้องตั้ง ANTHROPIC_API_KEY ก่อน ถึงจะได้ผลลัพธ์จริง</p>
+            <p className="text-xs text-emerald-400">* ตั้ง GEMINI_API_KEY (ฟรี) ก่อน ถึงจะได้ผลลัพธ์จริง — ดูวิธีด้านบน</p>
           )}
         </CardContent>
       </Card>

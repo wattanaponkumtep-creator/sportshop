@@ -1,4 +1,4 @@
-import { isAiConfigured } from "@/lib/ai/claude";
+import { isAiConfigured } from "@/lib/ai/generate";
 import { AiAssistant } from "@/components/ai/ai-assistant";
 import { Sparkles } from "lucide-react";
 import { AiSetupNotice } from "@/components/ai/ai-setup-notice";

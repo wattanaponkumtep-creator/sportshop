@@ -1,5 +1,5 @@
 "use server";
-import { generateText, type AiResult } from "@/lib/ai/claude";
+import { generateText, type AiResult } from "@/lib/ai/generate";
 
 const SHOP_CONTEXT =
   "คุณเป็นผู้ช่วยของร้าน PUA SPORT ร้านรับผลิตเสื้อกีฬา/เสื้อทีมพิมพ์ลาย (ซับลิเมชัน) ที่สัตหีบ ลูกค้าส่วนใหญ่เป็นทีมกีฬา โรงเรียน หน่วยงาน. ตอบเป็นภาษาไทยที่สุภาพ เป็นกันเอง กระชับ ใช้ได้จริงกับลูกค้าคนไทย.";

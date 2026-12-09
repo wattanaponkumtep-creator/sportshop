@@ -1,5 +1,5 @@
 "use server";
-import { generateText, type AiResult } from "@/lib/ai/claude";
+import { generateText, type AiResult } from "@/lib/ai/generate";
 
 const CHANNEL_LABEL: Record<string, string> = {
   facebook: "โพสต์ Facebook",

@@ -1,4 +1,4 @@
-import { isAiConfigured } from "@/lib/ai/claude";
+import { isAiConfigured } from "@/lib/ai/generate";
 import { MarketingStudio } from "@/components/ai/marketing-studio";
 import { AiSetupNotice } from "@/components/ai/ai-setup-notice";
 import { Megaphone } from "lucide-react";

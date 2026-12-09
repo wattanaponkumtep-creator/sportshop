@@ -79,7 +79,7 @@ export function MarketingStudio({ configured }: { configured: boolean }) {
             {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Megaphone className="h-4 w-4" />}
             {isPending ? "AI กำลังเขียน..." : "สร้างคอนเทนต์"}
           </Button>
-          {!configured && <p className="text-xs text-amber-400">* ต้องตั้ง ANTHROPIC_API_KEY ก่อน ถึงจะได้ผลลัพธ์จริง</p>}
+          {!configured && <p className="text-xs text-emerald-400">* ตั้ง GEMINI_API_KEY (ฟรี) ก่อน ถึงจะได้ผลลัพธ์จริง — ดูวิธีด้านบน</p>}
         </CardContent>
       </Card>
 
