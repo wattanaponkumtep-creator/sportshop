@@ -134,16 +134,30 @@ async function listGeminiFlashModels(key: string): Promise<string[]> {
   }
 }
 
-/** รายชื่อรุ่นที่จะลองเรียกตามลำดับ */
+/** รายชื่อรุ่นที่จะลองเรียกตามลำดับ (flash ใหม่สุด → flash-lite → รุ่นสำรอง) */
 async function geminiCandidates(key: string): Promise<string[]> {
   const override = process.env.GEMINI_MODEL?.trim();
   if (override) return [override.replace(/^models\//, "")];
-  const list: string[] = [];
-  if (cachedGeminiModel) list.push(cachedGeminiModel);
-  list.push(...(await listGeminiFlashModels(key)));
-  list.push(...GEMINI_FALLBACK_MODELS);
-  return Array.from(new Set(list));
+  const discovered = await listGeminiFlashModels(key);
+  const flashes = discovered.filter((n) => !n.includes("lite"));
+  const lites = discovered.filter((n) => n.includes("lite"));
+  const ordered = [
+    ...(cachedGeminiModel ? [cachedGeminiModel] : []),
+    flashes[0],
+    flashes[1],
+    lites[0], // เผื่อ flash โหลดเต็ม → flash-lite มักว่างกว่า
+    ...GEMINI_FALLBACK_MODELS,
+  ].filter(Boolean) as string[];
+  return Array.from(new Set(ordered)).slice(0, 5);
 }
+
+/** error ชั่วคราว (โหลดเต็ม/เซิร์ฟเวอร์ล่ม) → ควรสลับรุ่น/ลองใหม่ ไม่ใช่ปัญหาถาวร */
+function isTransient(status: number, detail: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  return /overload|high demand|unavailable|temporar|try again/i.test(detail);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function geminiErrorHint(status: number, detail: string): string {
   if (status === 400 && /api[_ ]?key|invalid/i.test(detail)) {
@@ -170,19 +184,20 @@ async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
   });
 
   let lastModelErr = "ไม่พบรุ่น Gemini ที่ใช้งานได้กับคีย์นี้";
+  let sawTransient = false;
 
-  for (const model of candidates) {
+  // ลองไล่ทีละรุ่น: ได้ผล→ตอบเลย, รุ่นเลิกใช้/โหลดเต็ม→ลองรุ่นถัดไป, คีย์/สิทธิ์ผิด→หยุด
+  const tryModel = async (model: string): Promise<AiResult | "next"> => {
     const res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body,
     });
 
-    // รุ่นนี้ไม่มี/เลิกใช้ → ลองรุ่นถัดไป
     if (res.status === 404) {
       lastModelErr = `รุ่น ${model} ไม่พร้อมใช้งาน`;
       if (cachedGeminiModel === model) cachedGeminiModel = null;
-      continue;
+      return "next";
     }
 
     if (!res.ok) {
@@ -192,6 +207,12 @@ async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
         if (err?.error?.message) detail = err.error.message;
       } catch {
         /* ignore */
+      }
+      if (isTransient(res.status, detail)) {
+        lastModelErr = detail;
+        sawTransient = true;
+        if (cachedGeminiModel === model) cachedGeminiModel = null;
+        return "next"; // รุ่นนี้โหลดเต็ม → ลองรุ่นอื่นที่อาจว่าง
       }
       return { ok: false, error: geminiErrorHint(res.status, detail) };
     }
@@ -211,6 +232,22 @@ async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
 
     cachedGeminiModel = model; // จำรุ่นที่ใช้ได้
     return { ok: true, text };
+  };
+
+  for (const model of candidates) {
+    const r = await tryModel(model);
+    if (r !== "next") return r;
+  }
+
+  // ทุกรุ่นโหลดเต็มพร้อมกัน → รอสั้นๆ แล้วลองรุ่นแรกอีกครั้ง
+  if (sawTransient) {
+    await sleep(900);
+    const r = await tryModel(candidates[0]);
+    if (r !== "next") return r;
+    return {
+      ok: false,
+      error: "Gemini กำลังมีผู้ใช้เยอะ (รุ่นฟรีโหลดเต็มชั่วคราว) — กดส่งใหม่อีกครั้งในอีกสักครู่ ระบบจะสลับรุ่นให้อัตโนมัติ",
+    };
   }
 
   return {
