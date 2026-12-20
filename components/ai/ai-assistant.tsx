@@ -1,101 +1,192 @@
 "use client";
-import { useState, useTransition } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/use-toast";
-import { runAssistant } from "@/app/(admin)/ai/actions";
-import { Sparkles, Copy, Check, Loader2, MessageSquareReply, HandCoins, FileText, Wand2 } from "lucide-react";
+import { askAssistant } from "@/app/(admin)/ai/actions";
+import type { ChatMessage } from "@/lib/ai/generate";
+import { Sparkles, Copy, Check, Loader2, Send, Eraser, User2 } from "lucide-react";
 
-const TASKS = [
-  { key: "reply", label: "ร่างข้อความตอบลูกค้า", icon: MessageSquareReply, placeholder: "วางข้อความลูกค้า หรือพิมพ์สรุปว่าลูกค้าถามอะไร เช่น ลูกค้าถามราคาเสื้อบอล 25 ตัว งบ 5000" },
-  { key: "deposit", label: "แจ้งเก็บมัดจำ", icon: HandCoins, placeholder: "ใส่รายละเอียด เช่น ทีมโรจน์ สั่งเสื้อ 30 ตัว ยอด 5,100 บาท เก็บมัดจำ 50%" },
-  { key: "summarize", label: "สรุป/ย่อข้อความ", icon: FileText, placeholder: "วางข้อความยาวๆ ที่อยากให้ย่อ" },
-  { key: "polish", label: "เกลาให้สุภาพ", icon: Wand2, placeholder: "วางข้อความที่อยากให้เกลาให้อ่านลื่น สุภาพ" },
-  { key: "freeform", label: "พิมพ์โจทย์เอง", icon: Sparkles, placeholder: "พิมพ์สิ่งที่อยากให้ช่วย เช่น เขียนคำอวยพรปีใหม่ให้ลูกค้า" },
-] as const;
+const SUGGESTIONS = [
+  "สรุปสถานะร้านตอนนี้ให้หน่อย",
+  "เดือนนี้ขายเป็นยังไง เทียบเดือนก่อน",
+  "ตอนนี้ถอนกำไรออกมาใช้ได้เท่าไหร่",
+  "ใครค้างจ่ายเงินบ้าง ควรทวงใครก่อน",
+  "เสื้อโปโล 50 ตัว ราคาเท่าไหร่",
+  "ช่วยเขียนโพสต์โปรโมทรับผลิตเสื้อทีมหน่อย",
+  "ร่างข้อความแจ้งเก็บมัดจำลูกค้าให้หน่อย",
+  "ร้านควรโฟกัสอะไรเพื่อให้เงินสดคล่องขึ้น",
+];
+
+function Bubble({ m, onCopy }: { m: ChatMessage; onCopy: (t: string) => void }) {
+  const isUser = m.role === "user";
+  return (
+    <div className={cn("flex gap-2", isUser ? "justify-end" : "justify-start")}>
+      {!isUser && (
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+          <Sparkles className="h-4 w-4" />
+        </div>
+      )}
+      <div
+        className={cn(
+          "group relative max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
+          isUser
+            ? "rounded-br-sm bg-primary text-primary-foreground"
+            : "rounded-bl-sm bg-secondary/50",
+        )}
+      >
+        {m.text}
+        {!isUser && (
+          <button
+            type="button"
+            onClick={() => onCopy(m.text)}
+            className="absolute -right-2 -top-2 rounded-full border border-border bg-card p-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
+            title="ก็อปปี้"
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+      {isUser && (
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+          <User2 className="h-4 w-4" />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AiAssistant({ configured }: { configured: boolean }) {
-  const [task, setTask] = useState<string>("reply");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
-  const [result, setResult] = useState("");
   const [copied, setCopied] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  const active = TASKS.find((t) => t.key === task) ?? TASKS[0];
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, isPending]);
 
-  function go() {
-    setResult("");
+  function send(text: string) {
+    const q = text.trim();
+    if (!q || isPending) return;
+    const next: ChatMessage[] = [...messages, { role: "user", text: q }];
+    setMessages(next);
+    setInput("");
     startTransition(async () => {
-      const res = await runAssistant({ task, input });
-      if (res.ok) setResult(res.text);
-      else toast({ title: "ไม่สำเร็จ", description: res.error, variant: "destructive" });
+      const res = await askAssistant(next);
+      if (res.ok) {
+        setMessages((prev) => [...prev, { role: "assistant", text: res.text }]);
+      } else {
+        toast({ title: "ไม่สำเร็จ", description: res.error, variant: "destructive" });
+      }
     });
   }
-  async function copy() {
+
+  async function copy(text: string) {
     try {
-      await navigator.clipboard.writeText(result);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* ignore */ }
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* ignore */
+    }
   }
 
+  const empty = messages.length === 0;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {TASKS.map((t) => {
-          const Icon = t.icon;
-          const on = t.key === task;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTask(t.key)}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm transition-colors",
-                on ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:bg-accent",
-              )}
-            >
-              <Icon className="h-4 w-4" /> {t.label}
-            </button>
-          );
-        })}
+    <div className="flex h-[calc(100vh-13rem)] min-h-[420px] flex-col rounded-xl border border-border bg-card/40">
+      {/* ประวัติแชท */}
+      <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-4">
+        {empty ? (
+          <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/15 text-primary">
+              <Sparkles className="h-6 w-6" />
+            </div>
+            <div className="space-y-1">
+              <p className="font-medium">สวัสดีครับโอเว่น 👋 ถามอะไรเกี่ยวกับร้านก็ได้</p>
+              <p className="text-sm text-muted-foreground">
+                ผมเห็นข้อมูลร้านล่าสุด (ยอดขาย งาน ลูกค้า เงินสด โรงงาน ราคา) — ลองเลือกคำถามด้านล่าง
+              </p>
+            </div>
+            <div className="flex max-w-xl flex-wrap justify-center gap-2">
+              {SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => send(s)}
+                  className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            {messages.map((m, i) => (
+              <Bubble key={i} m={m} onCopy={copy} />
+            ))}
+            {isPending && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> กำลังคิด...
+              </div>
+            )}
+          </>
+        )}
       </div>
 
-      <Card>
-        <CardContent className="space-y-3 pt-4">
+      {/* ช่องพิมพ์ */}
+      <div className="border-t border-border p-2 sm:p-3">
+        {copied && (
+          <p className="mb-1 flex items-center gap-1 px-1 text-xs text-emerald-400">
+            <Check className="h-3 w-3" /> ก็อปปี้แล้ว
+          </p>
+        )}
+        <div className="flex items-end gap-2">
+          {!empty && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground"
+              title="ล้างแชท"
+              onClick={() => setMessages([])}
+              disabled={isPending}
+            >
+              <Eraser className="h-4 w-4" />
+            </Button>
+          )}
           <Textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            rows={5}
-            placeholder={active.placeholder}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send(input);
+              }
+            }}
+            rows={1}
+            placeholder={configured ? "พิมพ์คำถาม… (Enter ส่ง / Shift+Enter ขึ้นบรรทัดใหม่)" : "ตั้ง GEMINI_API_KEY ฟรีก่อน แล้วถามได้เลย"}
+            className="max-h-40 min-h-[44px] flex-1 resize-none"
           />
-          <Button onClick={go} disabled={isPending || !input.trim()} className="w-full sm:w-auto">
-            {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {isPending ? "AI กำลังคิด..." : "ให้ AI ช่วย"}
+          <Button
+            type="button"
+            size="icon"
+            className="h-11 w-11 shrink-0"
+            onClick={() => send(input)}
+            disabled={isPending || !input.trim()}
+          >
+            {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
-          {!configured && (
-            <p className="text-xs text-emerald-400">* ตั้ง GEMINI_API_KEY (ฟรี) ก่อน ถึงจะได้ผลลัพธ์จริง — ดูวิธีด้านบน</p>
-          )}
-        </CardContent>
-      </Card>
-
-      {result && (
-        <Card className="border-primary/30">
-          <CardContent className="space-y-3 pt-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-primary">ผลลัพธ์จาก AI</span>
-              <Button size="sm" variant="outline" onClick={copy}>
-                {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                {copied ? "ก็อปแล้ว" : "ก็อปปี้"}
-              </Button>
-            </div>
-            <div className="whitespace-pre-wrap rounded-lg bg-secondary/40 p-3 text-sm leading-relaxed">{result}</div>
-            <p className="text-[11px] text-muted-foreground">AI อาจมีพลาดได้ — ตรวจทานก่อนส่งลูกค้าทุกครั้ง</p>
-          </CardContent>
-        </Card>
-      )}
+        </div>
+        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
+          AI อาจพลาดได้ — ตรวจทานตัวเลข/ข้อความก่อนตัดสินใจหรือส่งลูกค้าทุกครั้ง
+        </p>
+      </div>
     </div>
   );
 }

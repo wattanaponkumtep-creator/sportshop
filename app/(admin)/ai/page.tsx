@@ -12,10 +12,10 @@ export default function AiPage() {
       <header className="space-y-1">
         <div className="flex items-center gap-2">
           <Sparkles className="h-6 w-6 text-primary" />
-          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">ผู้ช่วย AI</h1>
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">ผู้ช่วย &amp; ที่ปรึกษา</h1>
         </div>
         <p className="text-sm text-muted-foreground">
-          ให้ AI ช่วยร่างข้อความตอบลูกค้า แจ้งเก็บมัดจำ สรุปข้อความ หรือเกลาให้สุภาพ — ก็อปไปใช้ได้เลย
+          ถามตอบได้ทุกเรื่องของร้าน — ยอดขาย งาน ลูกค้า เงินสด โรงงาน ราคา · ขอคำปรึกษาธุรกิจ · ให้ช่วยร่างข้อความ/เขียนโพสต์
         </p>
       </header>
 

@@ -20,7 +20,6 @@ import {
   LogOut,
   Shirt,
   Sparkles,
-  Megaphone,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -46,11 +45,8 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "AI & การตลาด",
-    items: [
-      { href: "/ai", label: "ผู้ช่วย AI", icon: Sparkles },
-      { href: "/marketing", label: "การตลาด/คอนเทนต์", icon: Megaphone },
-    ],
+    label: "ผู้ช่วย",
+    items: [{ href: "/ai", label: "ผู้ช่วย & ที่ปรึกษา", icon: Sparkles }],
   },
   {
     label: "เงิน",

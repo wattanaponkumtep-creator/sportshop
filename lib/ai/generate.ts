@@ -1,7 +1,7 @@
 import "server-only";
 
 // =========================================================================
-// ตัวสร้างข้อความ AI (ผู้ช่วย AI + คอนเทนต์การตลาด) — รองรับหลายเจ้า
+// ตัวสร้างข้อความ AI (ผู้ช่วย/ที่ปรึกษา) — รองรับหลายเจ้า + คุยโต้ตอบหลายรอบ
 //
 // ลำดับการเลือก (อัตโนมัติจาก env var ที่ตั้งไว้):
 //   1) Google Gemini  — ตั้ง GEMINI_API_KEY  → ✅ มีโควตาฟรีจริง (แนะนำ)
@@ -24,6 +24,9 @@ export const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 export const DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5";
 
 export type AiProvider = "gemini" | "anthropic";
+
+/** ข้อความหนึ่งรอบในบทสนทนา */
+export type ChatMessage = { role: "user" | "assistant"; text: string };
 
 function geminiKey(): string | null {
   return process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null;
@@ -50,11 +53,22 @@ export type AiResult =
 
 export type GenerateOpts = {
   system?: string;
-  prompt: string;
+  /** คำถามรอบเดียว (ถ้าส่ง messages มาด้วย จะใช้ messages แทน) */
+  prompt?: string;
+  /** บทสนทนาหลายรอบ (user/assistant สลับกัน รอบสุดท้ายควรเป็น user) */
+  messages?: ChatMessage[];
   maxTokens?: number;
   model?: string;
   temperature?: number;
 };
+
+function resolveTurns(opts: GenerateOpts): ChatMessage[] {
+  if (opts.messages && opts.messages.length > 0) {
+    return opts.messages.filter((m) => m.text.trim().length > 0);
+  }
+  if (opts.prompt && opts.prompt.trim()) return [{ role: "user", text: opts.prompt }];
+  return [];
+}
 
 export async function generateText(opts: GenerateOpts): Promise<AiResult> {
   const provider = activeProvider();
@@ -65,15 +79,20 @@ export async function generateText(opts: GenerateOpts): Promise<AiResult> {
       needsKey: true,
     };
   }
+  const turns = resolveTurns(opts);
+  if (turns.length === 0) return { ok: false, error: "ยังไม่มีข้อความให้ AI ตอบ" };
+
   try {
-    return provider === "gemini" ? await callGemini(opts) : await callClaude(opts);
+    return provider === "gemini"
+      ? await callGemini(opts, turns)
+      : await callClaude(opts, turns);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "เกิดข้อผิดพลาดในการเรียก AI" };
   }
 }
 
 // ---------------------------------------------------------------- Gemini (ฟรี)
-async function callGemini(opts: GenerateOpts): Promise<AiResult> {
+async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiResult> {
   const key = geminiKey()!;
   const model = (process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL).replace(/^models\//, "");
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
@@ -86,7 +105,10 @@ async function callGemini(opts: GenerateOpts): Promise<AiResult> {
     },
     body: JSON.stringify({
       ...(opts.system ? { system_instruction: { parts: [{ text: opts.system }] } } : {}),
-      contents: [{ role: "user", parts: [{ text: opts.prompt }] }],
+      contents: turns.map((t) => ({
+        role: t.role === "assistant" ? "model" : "user",
+        parts: [{ text: t.text }],
+      })),
       generationConfig: {
         temperature: opts.temperature ?? 0.7,
         maxOutputTokens: opts.maxTokens ?? 1024,
@@ -124,7 +146,7 @@ async function callGemini(opts: GenerateOpts): Promise<AiResult> {
 }
 
 // ------------------------------------------------------- Claude (อัปเกรด/เสียเงิน)
-async function callClaude(opts: GenerateOpts): Promise<AiResult> {
+async function callClaude(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiResult> {
   const key = anthropicKey()!;
   const res = await fetch(ANTHROPIC_API, {
     method: "POST",
@@ -138,7 +160,7 @@ async function callClaude(opts: GenerateOpts): Promise<AiResult> {
       max_tokens: opts.maxTokens ?? 1024,
       temperature: opts.temperature ?? 0.7,
       ...(opts.system ? { system: opts.system } : {}),
-      messages: [{ role: "user", content: opts.prompt }],
+      messages: turns.map((t) => ({ role: t.role, content: t.text })),
     }),
   });
 
