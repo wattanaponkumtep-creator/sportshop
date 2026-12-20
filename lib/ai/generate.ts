@@ -14,11 +14,18 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models
 const ANTHROPIC_API = "https://api.anthropic.com/v1/messages";
 
 /**
- * โมเดล Gemini ฟรีเริ่มต้น — ใช้ alias `gemini-flash-latest`
- * ซึ่งชี้ไปที่รุ่น Flash ล่าสุดที่ยังมีโควตาฟรี (กันพังเวลา Google เปลี่ยนชื่อรุ่น)
+ * รุ่น Gemini สำรอง (เผื่อ ListModels ล้มเหลว) — เรียงจากใหม่ไปเก่า
+ * ปกติระบบจะ "ค้นหารุ่น Flash ฟรีล่าสุดจากคีย์เอง" อัตโนมัติ เพราะชื่อรุ่นเปลี่ยนบ่อย
+ * (เช่น gemini-flash-latest / gemini-2.5-flash เคยใช้ไม่ได้มาแล้ว)
  * ถ้าอยากล็อกรุ่นเอง ตั้ง env var GEMINI_MODEL
  */
-export const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-flash-latest",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+];
+export const DEFAULT_GEMINI_MODEL = GEMINI_FALLBACK_MODELS[0];
 
 /** โมเดล Claude เริ่มต้น (เฉพาะกรณีอัปเกรดไปใช้คีย์ Anthropic แบบเสียเงิน) */
 export const DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5";
@@ -92,57 +99,124 @@ export async function generateText(opts: GenerateOpts): Promise<AiResult> {
 }
 
 // ---------------------------------------------------------------- Gemini (ฟรี)
+
+/** จำรุ่นที่ใช้ได้ล่าสุด (ต่อ instance) กันเรียก ListModels ซ้ำ */
+let cachedGeminiModel: string | null = null;
+
+function versionOf(name: string): number {
+  const m = name.match(/gemini-(\d+(?:\.\d+)?)/);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+/** ค้นรุ่น Flash (เสถียร) ที่คีย์นี้ใช้ generateContent ได้จริง เรียงดีสุดก่อน */
+async function listGeminiFlashModels(key: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${GEMINI_API_BASE}?pageSize=1000`, {
+      headers: { "x-goog-api-key": key },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: { name?: string; supportedGenerationMethods?: string[] }[];
+    };
+    const usable = (data.models ?? [])
+      .filter((m) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
+      .map((m) => (m.name ?? "").replace(/^models\//, ""))
+      // เอาเฉพาะรุ่น flash/flash-lite เสถียร (ตัด preview/exp/thinking/image ฯลฯ ออก)
+      .filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n));
+    return usable.sort((a, b) => {
+      const liteA = a.includes("lite") ? 1 : 0;
+      const liteB = b.includes("lite") ? 1 : 0;
+      if (liteA !== liteB) return liteA - liteB; // flash ปกติมาก่อน flash-lite
+      return versionOf(b) - versionOf(a); // เวอร์ชันใหม่กว่ามาก่อน
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** รายชื่อรุ่นที่จะลองเรียกตามลำดับ */
+async function geminiCandidates(key: string): Promise<string[]> {
+  const override = process.env.GEMINI_MODEL?.trim();
+  if (override) return [override.replace(/^models\//, "")];
+  const list: string[] = [];
+  if (cachedGeminiModel) list.push(cachedGeminiModel);
+  list.push(...(await listGeminiFlashModels(key)));
+  list.push(...GEMINI_FALLBACK_MODELS);
+  return Array.from(new Set(list));
+}
+
+function geminiErrorHint(status: number, detail: string): string {
+  if (status === 400 && /api[_ ]?key|invalid/i.test(detail)) {
+    return "คีย์ GEMINI_API_KEY ไม่ถูกต้อง — ตรวจสอบค่าที่ตั้งไว้ใน Vercel แล้ว Redeploy";
+  }
+  if (status === 429) return "โควตาฟรีของ Gemini เต็มชั่วคราว ลองใหม่อีกสักครู่";
+  if (status === 403) return `Gemini ปฏิเสธการเข้าถึง: ${detail}`;
+  return `เรียก AI (Gemini) ไม่สำเร็จ: ${detail}`;
+}
+
 async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiResult> {
   const key = geminiKey()!;
-  const model = (process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL).replace(/^models\//, "");
-  const url = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-goog-api-key": key,
+  const candidates = await geminiCandidates(key);
+  const body = JSON.stringify({
+    ...(opts.system ? { system_instruction: { parts: [{ text: opts.system }] } } : {}),
+    contents: turns.map((t) => ({
+      role: t.role === "assistant" ? "model" : "user",
+      parts: [{ text: t.text }],
+    })),
+    generationConfig: {
+      temperature: opts.temperature ?? 0.7,
+      maxOutputTokens: opts.maxTokens ?? 1024,
     },
-    body: JSON.stringify({
-      ...(opts.system ? { system_instruction: { parts: [{ text: opts.system }] } } : {}),
-      contents: turns.map((t) => ({
-        role: t.role === "assistant" ? "model" : "user",
-        parts: [{ text: t.text }],
-      })),
-      generationConfig: {
-        temperature: opts.temperature ?? 0.7,
-        maxOutputTokens: opts.maxTokens ?? 1024,
-      },
-    }),
   });
 
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const body = (await res.json()) as { error?: { message?: string } };
-      if (body?.error?.message) detail = body.error.message;
-    } catch {
-      /* ignore */
+  let lastModelErr = "ไม่พบรุ่น Gemini ที่ใช้งานได้กับคีย์นี้";
+
+  for (const model of candidates) {
+    const res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body,
+    });
+
+    // รุ่นนี้ไม่มี/เลิกใช้ → ลองรุ่นถัดไป
+    if (res.status === 404) {
+      lastModelErr = `รุ่น ${model} ไม่พร้อมใช้งาน`;
+      if (cachedGeminiModel === model) cachedGeminiModel = null;
+      continue;
     }
-    return { ok: false, error: `เรียก AI (Gemini) ไม่สำเร็จ: ${detail}` };
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = (await res.json()) as { error?: { message?: string } };
+        if (err?.error?.message) detail = err.error.message;
+      } catch {
+        /* ignore */
+      }
+      return { ok: false, error: geminiErrorHint(res.status, detail) };
+    }
+
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      promptFeedback?: { blockReason?: string };
+    };
+    if (data.promptFeedback?.blockReason) {
+      return { ok: false, error: `AI ปฏิเสธคำขอ (${data.promptFeedback.blockReason})` };
+    }
+    const text = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? "")
+      .join("")
+      .trim();
+    if (!text) return { ok: false, error: "AI ไม่ได้ส่งข้อความกลับมา" };
+
+    cachedGeminiModel = model; // จำรุ่นที่ใช้ได้
+    return { ok: true, text };
   }
 
-  const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-    promptFeedback?: { blockReason?: string };
+  return {
+    ok: false,
+    error: `${lastModelErr} — ลองตั้ง env GEMINI_MODEL เป็นรุ่นที่บัญชีมี (ดูได้ที่ aistudio.google.com)`,
   };
-
-  if (data.promptFeedback?.blockReason) {
-    return { ok: false, error: `AI ปฏิเสธคำขอ (${data.promptFeedback.blockReason})` };
-  }
-
-  const text = (data.candidates?.[0]?.content?.parts ?? [])
-    .map((p) => p.text ?? "")
-    .join("")
-    .trim();
-
-  if (!text) return { ok: false, error: "AI ไม่ได้ส่งข้อความกลับมา" };
-  return { ok: true, text };
 }
 
 // ------------------------------------------------------- Claude (อัปเกรด/เสียเงิน)

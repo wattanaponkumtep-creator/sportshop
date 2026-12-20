@@ -61,6 +61,7 @@ export function AiAssistant({ configured }: { configured: boolean }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [err, setErr] = useState("");
   const [isPending, startTransition] = useTransition();
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -74,11 +75,13 @@ export function AiAssistant({ configured }: { configured: boolean }) {
     const next: ChatMessage[] = [...messages, { role: "user", text: q }];
     setMessages(next);
     setInput("");
+    setErr("");
     startTransition(async () => {
       const res = await askAssistant(next);
       if (res.ok) {
         setMessages((prev) => [...prev, { role: "assistant", text: res.text }]);
       } else {
+        setErr(res.error);
         toast({ title: "ไม่สำเร็จ", description: res.error, variant: "destructive" });
       }
     });
@@ -141,6 +144,11 @@ export function AiAssistant({ configured }: { configured: boolean }) {
 
       {/* ช่องพิมพ์ */}
       <div className="border-t border-border p-2 sm:p-3">
+        {err && (
+          <div className="mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            ⚠️ {err}
+          </div>
+        )}
         {copied && (
           <p className="mb-1 flex items-center gap-1 px-1 text-xs text-emerald-400">
             <Check className="h-3 w-3" /> ก็อปปี้แล้ว
