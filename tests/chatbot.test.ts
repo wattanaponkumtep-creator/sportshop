@@ -8,7 +8,7 @@ const OWNER = "Uowner";
 const NOW = new Date("2027-01-01T05:00:00Z");
 const order = (o: Partial<Order>): Order => ({ ...EMPTY_ORDER, ...o });
 const item = (collar: string, qty: number, fabric = "ไมโคร", long_sleeve_qty = 0, design = "") => ({ design, collar, fabric, qty, long_sleeve_qty });
-const total = (o: Partial<Order>) => { const r = quoteOrder(order(o)); return r.ok ? r.quote.total : r; };
+const total = (o: Partial<Order>, discount_asked = true) => { const r = quoteOrder(order({ discount_asked, ...o })); return r.ok ? r.quote.total : r; };
 const FULL: Partial<Order> = {
   items: [item("คอกลม", 15)], team_name: "ทีมทดสอบ", phone: "0800000000", needed_by: "2027-02-15", design_brief: "สีน้ำเงินขาว",
 };
@@ -92,8 +92,43 @@ test("ราคาตรงกับไฟล์ข้อมูลร้าน",
   assert.equal((total({ items: [item("คอปก", 20)], logo_3d_qty: 20, woven_collar_qty: 20, woven_cuff_qty: 20 }) as number) - 4800, 20 * 105);
   // คนละลายไม่นับรวม
   assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 0, "A"), item("คอกลม", 15, "ไมโคร", 0, "B")] }), 5400);
-  const half = quoteOrder(order({ items: [item("คอกลม", 21)] }));
+  const half = quoteOrder(order({ items: [item("คอกลม", 21)], discount_asked: true }));
   assert.ok(half.ok && half.quote.deposit === 1838 && half.quote.balance === 1837);
+});
+
+test("ราคาเต็มทุกจำนวน จนลูกค้าขอลดจึงใช้ราคาตามจำนวน", () => {
+  for (const n of [5, 19, 20, 50, 100]) assert.equal(total({ items: [item("คอปก", n)] }, false), 250 * n);
+  const polo = { items: [item("คอปกวินเทจ", 50, "ฉลุ")], woven_collar_qty: 50, woven_cuff_qty: 50, logo_3d_qty: 50 };
+  assert.equal(total(polo, false), 18750);
+  assert.equal(total(polo), 17750);
+});
+
+test("ขอลด: 30 ตัวได้ราคาตามจำนวน, 10 ตัวถามเจ้าของ, AI ลดเองไม่ได้", async () => {
+  const big = { ...FULL, items: [item("คอกลม", 30)] };
+  const a = world();
+  a.w.script = [{ order: order({ ...big, discount_asked: true }) }];
+  await a.say("คอกลม 30 ตัวเท่าไหร่"); // ลูกค้าไม่ได้ขอ แม้ AI จะตั้งเอง
+  assert.match(a.w.sent.join("\n"), /รวม 5,400 บาท/);
+  a.w.script = [{ reply: "ได้ครับ คิดตามจำนวนให้เลย", order: order({ ...big, discount_asked: true }), customer_confirmed: true }];
+  await a.say("ลดได้ไหมครับ");
+  assert.equal(a.w.quotes, 0);
+  assert.match(a.w.sent.join("\n"), /รวม 5,250 บาท/);
+  await a.say("ยืนยัน"); assert.equal(a.w.quotes, 1);
+  assert.match(a.w.owner.at(-1)!, /ลูกค้าขอลด/);
+  // ขอลดตอนออกแบบ ต้องยืนยันยอดใหม่
+  const c = world();
+  c.w.script = [{ order: order(big) }];
+  await c.say("a"); await c.say("ยืนยัน");
+  c.w.script = [{ edit_order: true, order: order({ ...big, discount_asked: true }) }];
+  await c.say("ลดหน่อยได้ไหม");
+  assert.equal(c.w.convs[0].stage, "selling"); assert.match(c.w.sent.join("\n"), /5,250/);
+
+  const b = world(); const small = { ...FULL, items: [item("คอกลม", 10)] };
+  b.w.script = [{ order: order(small) }, { order: order({ ...small, discount_asked: true }) }];
+  await b.say("10 ตัว"); await b.say("ลดหน่อยครับ");
+  assert.match(b.w.owner.at(-1)!, /ขอลดราคา/);
+  await b.say("ยืนยัน"); assert.equal(b.w.quotes, 0);
+  await b.say("ต่อ 1", OWNER); await b.say("ยืนยัน"); assert.equal(b.w.quotes, 1);
 });
 
 test("คิดราคาไม่ได้เมื่อไม่มีในตารางหรือต่ำกว่าขั้นต่ำ", () => {
@@ -112,10 +147,10 @@ test("รวมออเดอร์ไม่ลบข้อมูลเดิ�
 
 test("ตรวจคำตอบ AI: ยอดผิด เงินเข้า เลขบัญชี", () => {
   const o = order({ items: [item("คอกลม", 30)] });
-  for (const ok of ["ขั้นต่ำ 5 ตัว มัดจำ 50% ใช้เวลา 10-12 วันครับ", "ตัวละ 175 บาท รวม 5,250 บาทครับ", "รวม 30 ตัวนะครับ", "โทร 098 282 0845 ได้ครับ", "เบอร์ 0811111111 ถูกไหมครับ", "ต้องใช้วันที่ 2027-02-15 ใช่ไหมครับ", "ได้รับข้อมูลแล้วครับ"]) {
+  for (const ok of ["ขั้นต่ำ 5 ตัว มัดจำ 50% ใช้เวลา 10-12 วันครับ", "ตัวละ 180 บาท รวม 5,400 บาทครับ", "รวม 30 ตัวนะครับ", "โทร 098 282 0845 ได้ครับ", "เบอร์ 0811111111 ถูกไหมครับ", "ต้องใช้วันที่ 2027-02-15 ใช่ไหมครับ", "ได้รับข้อมูลแล้วครับ"]) {
     assert.equal(checkReply(ok, o, "เบอร์ 0811111111"), null, ok);
   }
-  for (const bad of ["ลดให้เหลือตัวละ 150 บาทครับ", "ตัวละ ๑๕๐ บาท", "ราคา 99 ครับ", "ได้รับเงินเรียบร้อยแล้วครับ", "โอนที่ 123-4-56789-0 ครับ"]) {
+  for (const bad of ["ตัวละ 175 บาทครับ", "ลดให้เหลือตัวละ 150 บาทครับ", "ตัวละ ๑๕๐ บาท", "ราคา 99 ครับ", "ได้รับเงินเรียบร้อยแล้วครับ", "โอนที่ 123-4-56789-0 ครับ"]) {
     assert.ok(checkReply(bad, o, ""), bad);
   }
 });
@@ -174,7 +209,7 @@ test("ยืนยันพร้อมเปลี่ยนจำนวน ต�
   w.script = [{ order: order(FULL) }, { order: more, customer_confirmed: true }, { order: more, customer_confirmed: true }];
   await say("a"); await say("เอา 20 ตัว ยืนยัน");
   assert.equal(w.quotes, 0);
-  assert.match(w.sent.slice(-3).join("\n"), /3,500/);
+  assert.match(w.sent.slice(-3).join("\n"), /3,600/);
   await say("ยืนยัน");
   assert.equal(w.quotes, 1);
 });
@@ -319,7 +354,7 @@ test("แก้จำนวนระหว่างออกแบบ ต้อ�
   w.script = [{ order: order(FULL) }, { order: more, edit_order: true }];
   await say("a"); await say("ยืนยัน"); await say("เพิ่มเป็น 20 ตัว");
   assert.equal(w.convs[0].stage, "selling");
-  assert.match(w.sent.slice(-3).join("\n"), /3,500/);
+  assert.match(w.sent.slice(-3).join("\n"), /3,600/);
   await say("ยืนยัน");
   assert.equal(w.convs[0].stage, "designing");
 });
@@ -367,7 +402,7 @@ test("ข้อความถึงลูกค้าไม่มีคำแ�
   w.script = [{ reply: "ได้ครับ\n\nราคาตามนี้เลย", order: order({ items: [item("คอกลม", 25)], logo_3d_qty: 25 }), attach: ["quote"] }];
   await say("คอกลม 25 ตัว โลโก้ 3D จุดเดียว");
   assert.deepEqual(w.sent.slice(0, 2), ["ได้ครับ", "ราคาตามนี้เลย"]);
-  assert.match(w.sent[2], /โลโก้ 3D 25 จุด จุดละ 45 = 1,125\nรวม 5,500 บาทครับ/);
+  assert.match(w.sent[2], /โลโก้ 3D 25 จุด จุดละ 45 = 1,125\nรวม 5,625 บาทครับ/);
   assert.doesNotMatch(w.sent.join(), /ระบบ|สรุปราคา|×/);
 });
 
@@ -465,4 +500,19 @@ test("เปิดงานใน SportShop ไม่สำเร็จ ลู�
   await say("a"); await say("ยืนยัน");
   assert.match(w.sent.join("\n"), /รับออเดอร์แล้ว[\s\S]*QT700001/);
   assert.match(w.owner.at(-1)!, /ไม่สำเร็จ[\s\S]*quotations\/q1/);
+});
+
+test("ขายราคาเต็ม: พูดเรื่องลดได้เฉพาะเมื่อลูกค้าขอ", () => {
+  const o = order({ items: [item("คอกลม", 30)] });
+  const tier = "ราคานี้คิดตามจำนวนให้แล้วครับ ถ้าสั่งเพิ่มถึง 50 ตัว ราคาต่อตัวจะถูกลงอีก";
+  for (const asked of ["ลดได้ไหมครับ", "แพงจัง", "มีโปรไหม", "งบไม่ถึงครับ"]) assert.equal(checkReply(tier, o, asked), null, asked);
+  for (const pushy of [tier, "มีส่วนลดให้ครับ", "ช่วงนี้มีโปรโมชั่นครับ", "ลดให้ได้ครับ", "ราคาพิเศษครับ"]) assert.match(checkReply(pushy, o, "คอกลม 30 ตัวเท่าไหร่ ขอโลโก้ด้วย")!, /ราคาเต็ม/, pushy);
+  for (const ok of ["ตัวละ 180 บาท รวม 5,400 บาทครับ", "ลดไซส์ได้ครับ", "ผ้าไมโครไม่บวกเพิ่มครับ"]) assert.equal(checkReply(ok, o, "สนใจครับ"), null, ok);
+});
+
+test("AI เสนอส่วนลดเอง: ไม่ส่งถึงลูกค้า ให้ตอบใหม่", async () => {
+  const { w, say } = world();
+  w.script = [{ reply: "มีส่วนลดให้ครับ" }, { reply: "ทำกี่ตัวครับ" }];
+  await say("สนใจเสื้อครับ");
+  assert.deepEqual(w.sent, ["ทำกี่ตัวครับ"]);
 });

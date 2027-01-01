@@ -1,8 +1,8 @@
 // ลำดับงานของบอทขาย: รับข้อความ → ให้ AI ตอบ → ปิดออเดอร์ → เจ้าของออกแบบ → ลูกค้าอนุมัติ → รับสลิป → แจ้งเจ้าของ
 // ไม่ผูกกับ LINE, Facebook หรือฐานข้อมูลโดยตรง เพื่อให้ทดสอบได้โดยไม่แตะระบบจริง
-import { think, type BotReply, type Llm, type Stage, type Turn } from "./brain";
-import { FABRICS, PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
-import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteChat, quoteText, type Order, type Quote } from "./order";
+import { askedDiscount, think, type BotReply, type Llm, type Stage, type Turn } from "./brain";
+import { FABRICS, priceTable, SIZE_CHART_TEXT } from "./catalog";
+import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, noLowerPrice, orderKey, quoteOrder, quoteChat, quoteText, type Order, type Quote } from "./order";
 
 export type Channel = "line" | "messenger";
 /** เรื่องที่รอเจ้าของตอบ ask = คุยและปิดการขายต่อได้, ai = บอทตอบไม่ได้, ที่เหลือห้ามปิดออเดอร์หรือขอมัดจำจนกว่าเจ้าของจะตอบ */
@@ -103,6 +103,7 @@ function orderSummary(o: Order): string {
   const q = quoteOrder(o);
   return [
     q.ok ? quoteText(q.quote) : o.items.map((i) => `• ${i.collar || "?"} ${i.fabric} ${i.qty || "?"} ตัว`).join("\n"),
+    q.ok && o.discount_asked && !noLowerPrice(o) && "ลูกค้าขอลด จึงใช้ราคาตามจำนวน",
     o.team_name && `ทีม: ${o.team_name}`,
     o.contact_name && `ผู้สั่ง: ${o.contact_name}`,
     o.phone && `โทร: ${o.phone}`,
@@ -210,11 +211,15 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     }
   }
 
+  // ราคาตามจำนวนใช้ได้เฉพาะเมื่อลูกค้าพิมพ์ขอลดจริง ไม่เชื่อ AI ฝ่ายเดียว
+  const asked = askedDiscount(turns.filter((t) => t.role === "user").map((t) => t.text).join("\n"));
+  const guard = (o: Order): Order => ({ ...o, discount_asked: o.discount_asked && asked });
+
   // แก้แค่ลายหรือสีโดยราคาเท่าเดิม ไม่ต้องให้ลูกค้ายืนยันออเดอร์ซ้ำ
   const priced = (o: Order) => orderKey({ ...o, design_brief: "", items: o.items.map((i) => ({ ...i, design: "" })) });
   const isSelling = (r: BotReply) =>
-    conv.stage === "selling" || (canEdit && r.edit_order && priced(mergeOrder(conv.order, r.order)) !== priced(conv.order));
-  const merge = (r: BotReply) => (isSelling(r) ? mergeOrder(conv.order, r.order) : conv.order);
+    conv.stage === "selling" || (canEdit && r.edit_order && priced(mergeOrder(conv.order, guard(r.order))) !== priced(conv.order));
+  const merge = (r: BotReply) => (isSelling(r) ? mergeOrder(conv.order, guard(r.order)) : conv.order);
   let out: BotReply | null = null;
   try {
     out = await think(d.llm, conv.order, conv.stage, turns, merge, d.now(), conv.pending.map((p) => p.q));
@@ -234,6 +239,11 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   }
 
   const order = merge(out);
+  const fresh = order.discount_asked && !conv.order.discount_asked;
+  // ขอลดแต่จำนวนไม่ถึงช่วงที่มีราคาต่ำกว่า ให้เจ้าของตัดสินครั้งเดียว
+  if (out.owner === "none" && noLowerPrice(order) && !noLowerPrice(conv.order)) {
+    out = { ...out, owner: "hold", customer_confirmed: false, owner_reason: "ลูกค้าขอลดราคา แต่จำนวนนี้ไม่มีราคาที่ต่ำกว่าในตาราง" };
+  }
   const q = quoteOrder(order);
   const key = orderKey(order);
   const selling = isSelling(out);
@@ -304,9 +314,10 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   // ข้อมูลครบแต่ลูกค้ายังไม่เห็นยอดล่าสุด ให้แนบสรุปเสมอ ไม่อย่างนั้นจะยืนยันไม่ได้
   const ready = selling && !held && q.ok && !missingToClose(order).length;
   if (ready && conv.quotedKey !== key) attach.add("quote");
+  if (fresh && q.ok && !noLowerPrice(order)) attach.add("quote"); // ขอลดแล้วต้องเห็นราคาใหม่
   // เว้นบรรทัด = แยกเป็นคนละข้อความ เหมือนคนพิมพ์
   const texts = out.reply.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean).slice(0, 2);
-  if (attach.has("price_table")) texts.push(PRICE_TABLE_TEXT);
+  if (attach.has("price_table")) texts.push(priceTable(order.discount_asked));
   if (attach.has("size_chart")) texts.push(SIZE_CHART_TEXT);
   const showQuote = attach.has("quote") && q.ok;
   if (showQuote) texts.push(quoteChat(q.quote));

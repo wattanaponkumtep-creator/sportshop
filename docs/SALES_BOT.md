@@ -17,6 +17,8 @@
 
 LINE ไม่แจ้งบอทเมื่อเจ้าของพิมพ์ตอบเองใน LINE OA ให้พิมพ์ `หยุด <เลข>` ก่อนคุยเอง ส่วน Facebook บอทหยุดให้เอง
 
+ขายราคาเต็ม (ช่อง 5-19 ตัว) ทุกจำนวน ไม่พูดเรื่องส่วนลดถ้าลูกค้าไม่ขอ เมื่อลูกค้าขอลด (`discount_asked`) จึงใช้ราคาช่วง 20 / 50 / 100 ตัว ต่ำกว่านั้นหรือสั่งไม่ถึง 20 ตัว ถามเจ้าของ ทั้งหมดบังคับในโค้ด
+
 ## Facebook
 ตั้งใน Vercel: `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `FB_APP_ID`, `FB_APP_SECRET`, `FB_VERIFY_TOKEN` (และ `FB_GRAPH_VERSION` ถ้าต้องการ)
 Webhook: `/api/webhooks/messenger` เลือก `messages` และ `message_echoes`

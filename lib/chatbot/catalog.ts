@@ -16,6 +16,7 @@ export const SHOP_PHONE = "098 282 0845";
 
 export const TIER_MIN = [5, 20, 50, 100] as const;
 
+/** ช่องแรกคือราคาเต็มที่ขายทุกจำนวน ช่องถัดไปใช้เฉพาะเมื่อลูกค้าขอลด (เจ้าของสั่ง 2 ม.ค. 2570) */
 export const COLLAR_GROUPS: { names: string[]; prices: [number, number, number, number] }[] = [
   { names: ["คอกลม", "คอกลมไขว้", "คอวีปกติ", "คอวีคางหมู", "คอวีไขว้"], prices: [180, 175, 170, 165] },
   { names: ["คอวี 5 เหลี่ยม"], prices: [200, 190, 185, 180] },
@@ -34,10 +35,10 @@ export const FABRICS: Record<string, number> = {
 
 export const COLLARS = COLLAR_GROUPS.flatMap((g) => g.names);
 
-export const PRICE_TABLE_TEXT = [
+export const priceTable = (discountAsked: boolean) => [
   "ราคาต่อตัว (ไม่รวมค่าส่ง)",
-  "จำนวน 5-19 / 20-49 / 50-99 / 100 ตัวขึ้นไป",
-  ...COLLAR_GROUPS.map((g) => `• ${g.names.join(", ")}\n   ${g.prices.join(" / ")} บาท`),
+  ...(discountAsked ? ["จำนวน 5-19 / 20-49 / 50-99 / 100 ตัวขึ้นไป"] : []),
+  ...COLLAR_GROUPS.map((g) => `• ${g.names.join(", ")}\n   ${discountAsked ? g.prices.join(" / ") : g.prices[0]} บาท`),
   "",
   `แขนยาวบวกตัวละ ${LONG_SLEEVE} · กางเกงตัวละ ${PANTS} · ถุงเท้าคู่ละ ${SOCKS} บาท`,
   `โลโก้ 3D จุดละ ${LOGO_3D} · ปกทอตัวละ ${WOVEN_COLLAR} · ปลายแขนทอตัวละ ${WOVEN_CUFF} บาท`,

@@ -21,6 +21,8 @@ export const orderSchema = z.object({
   needed_by: z.string().trim().regex(/^(\d{4}-\d{2}-\d{2}|ไม่รีบ)$/).catch(""),
   delivery: text(300),
   design_brief: text(1000),
+  /** ลูกค้าขอลดราคาแล้ว จึงใช้ราคาตามจำนวนได้ ไม่ขอ = ราคาเต็มทุกจำนวน */
+  discount_asked: z.boolean().catch(false),
 });
 export type Order = z.infer<typeof orderSchema>;
 export const EMPTY_ORDER: Order = orderSchema.parse({});
@@ -29,7 +31,7 @@ const EXTRA_KEYS = ["pants_qty", "socks_qty", "logo_3d_qty", "woven_collar_qty",
 
 /** รวมข้อมูลใหม่จาก AI เข้ากับของเดิม: ช่องว่างไม่ลบค่าที่ลูกค้าเคยบอก */
 export function mergeOrder(prev: Order, next: Order): Order {
-  const merged = { ...prev };
+  const merged = { ...prev, discount_asked: prev.discount_asked || next.discount_asked };
   for (const key of ["team_name", "contact_name", "phone", "needed_by", "delivery", "design_brief"] as const) {
     if (next[key]) merged[key] = next[key];
   }
@@ -85,7 +87,7 @@ export function quoteOrder(order: Order): QuoteResult {
     const collar = findCollar(it.collar)!;
     const fabric = findFabric(it.fabric);
     const designQty = perDesign.get(norm(it.design))!;
-    const tier = TIER_MIN.reduce((found, min, i) => (designQty >= min ? i : found), 0);
+    const tier = order.discount_asked ? TIER_MIN.reduce((found, min, i) => (designQty >= min ? i : found), 0) : 0;
     const price = COLLAR_GROUPS.find((g) => g.names.includes(collar))!.prices[tier] + (fabric ? FABRICS[fabric] : 0);
     add(`${collar} ${fabric ? `ผ้า${fabric}` : "(ผ้ากลุ่มไม่บวกเพิ่ม)"}${it.design ? ` (${it.design})` : ""}`, it.qty, price);
   }
@@ -119,7 +121,15 @@ export function orderKey(order: Order): string {
   return JSON.stringify([
     order.items.map((i) => [norm(i.design), findCollar(i.collar), findFabric(i.fabric), i.qty, i.long_sleeve_qty]),
     EXTRA_KEYS.map((k) => order[k]),
+    order.discount_asked,
   ]);
+}
+
+/** ลูกค้าขอลดแล้ว แต่จำนวนไม่ถึงช่วงที่มีราคาต่ำกว่า ต้องให้เจ้าของตัดสิน */
+export function noLowerPrice(order: Order): boolean {
+  if (!order.discount_asked) return false;
+  const now = quoteOrder(order), full = quoteOrder({ ...order, discount_asked: false });
+  return now.ok && full.ok && now.quote.total === full.quote.total;
 }
 
 export function bangkokToday(now = new Date()): string {

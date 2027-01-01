@@ -1,6 +1,6 @@
 // ส่วนที่คุยกับ AI: สร้างคำสั่ง อ่านคำตอบเป็น JSON และตรวจคำตอบก่อนส่งให้ลูกค้า
 import { z } from "zod";
-import { COLLAR_GROUPS, DEPOSIT_PCT, FABRICS, MIN_QTY, PRICE_TABLE_TEXT, SHOP_PHONE, SIZE_CHART_TEXT } from "./catalog";
+import { COLLAR_GROUPS, DEPOSIT_PCT, FABRICS, MIN_QTY, priceTable, SHOP_PHONE, SIZE_CHART_TEXT } from "./catalog";
 import { bangkokToday, missingToClose, orderSchema, quoteOrder, quoteText, type Order } from "./order";
 
 export type Turn = { role: "user" | "assistant"; text: string };
@@ -32,7 +32,7 @@ export const REPLY_JSON_SCHEMA = obj({
   order: obj({
     items: { type: "array", items: obj({ design: str, collar: str, fabric: str, qty: int, long_sleeve_qty: int }) },
     pants_qty: int, socks_qty: int, logo_3d_qty: int, woven_collar_qty: int, woven_cuff_qty: int, team_name: str, contact_name: str, phone: str,
-    needed_by: str, delivery: str, design_brief: str,
+    needed_by: str, delivery: str, design_brief: str, discount_asked: { type: "boolean" },
   }),
   customer_confirmed: { type: "boolean" },
   design_approved: { type: "boolean" },
@@ -69,7 +69,8 @@ export function buildSystem(order: Order, stage: Stage, now = new Date(), pendin
 ลูกค้า: ราคาเท่าไหร่ → อยู่ที่แบบคอกับจำนวนครับ คอกลมเริ่ม 180 ทำประมาณกี่ตัวครับ
 ลูกค้า: คอกลม 25 ตัว → ได้ครับ อยากได้สีหรือลายประมาณไหนครับ (ยังไม่ถามราคา ไม่ต้องบอกราคา)
 ลูกค้า: คอกลม 25 ตัวเท่าไหร่ → ได้ครับ ราคาตามนี้เลย (ใส่ attach quote)
-ลูกค้า: ลดได้ไหม → ราคานี้คิดตามจำนวนให้แล้วครับ ถ้าสั่งเพิ่มถึง 50 ตัว ราคาต่อตัวจะถูกลงอีก
+ลูกค้า: ลดได้ไหม (สั่ง 30 ตัว) → ได้ครับ เดี๋ยวคิดราคาตามจำนวนให้เลย (discount_asked=true ใส่ attach quote)
+ลูกค้า: ลดได้ไหม (สั่ง 10 ตัว) → ขอถามเจ้าของร้านให้นะครับ (discount_asked=true owner=hold)
 ลูกค้า: ผ้าไมโคร → โอเคครับ ใช้วันไหนครับ
 ลูกค้า: ขอคิดดูก่อน → ได้ครับ เดี๋ยวลองขึ้นแบบให้ดูก่อนก็ได้นะ ฟรีครับ ยังไม่ต้องมัดจำ
 - แนะนำแบบที่เหมาะ: งบประหยัดหรือทีมแข่งเริ่มที่คอกลม (ขายดีของร้าน) งานองค์กรหรือต้องการสุภาพแนะนำคอปกหรือคอจีน แล้วถามจำนวนกับวันที่ต้องใช้
@@ -85,10 +86,12 @@ export function buildSystem(order: Order, stage: Stage, now = new Date(), pendin
 - โทร ${SHOP_PHONE}
 
 # ราคา
-${PRICE_TABLE_TEXT}
+${priceTable(order.discount_asked)}
 ห้ามคิดเลขหรือบอกยอดเงินเองใน reply ให้กรอก order แล้วระบบจะคิดให้ ถ้าลูกค้าถามราคากว้างๆ บอกราคาเริ่มต้นแล้วถามแบบคอกับจำนวน ใส่ attach "price_table" เฉพาะเมื่อลูกค้าขอดูราคาทั้งหมด ถ้าลูกค้าถามราคาและรู้แบบคอกับจำนวนแล้วใส่ "quote" ถ้าถามไซส์ใส่ "size_chart" ข้อความนั้นจะส่งตามหลัง reply เอง ไม่ต้องพูดถึง
 ถ้าลูกค้าไม่ถามราคา ไม่ต้องพูดเรื่องราคาก่อน ยกเว้นข้อมูลครบแล้วต้องส่ง quote ให้ยืนยัน
-ถ้าลูกค้าไม่ขอลด ห้ามพูดถึงส่วนลด ราคาที่ถูกกว่า หรือชวนสั่งเพิ่มเพื่อให้ราคาลง ถ้าขอลดครั้งแรก บอกได้แค่ว่าราคาคิดตามจำนวนแล้ว และจำนวนขั้นถัดไปที่ราคาลดตามตาราง ห้ามลดนอกตาราง
+ขายราคาเต็มเท่ากันทุกจำนวน ถ้าลูกค้าไม่ขอลด ห้ามพูดถึงส่วนลด ราคาที่ถูกกว่า หรือชวนสั่งเพิ่มเพื่อให้ราคาลง
+discount_asked เป็น true เมื่อลูกค้าขอลด ต่อราคา บ่นว่าแพง หรือถามว่าสั่งเยอะลดไหมมีส่วนลดไหม (ลดจำนวนหรือลดไซส์ไม่นับ) แล้วระบบจะใช้ราคาตามจำนวนให้เองเมื่อสั่ง 20 ตัวขึ้นไปต่อลาย ให้ใส่ attach "quote" ถ้ารู้แบบคอกับจำนวนแล้ว ถ้ายังไม่รู้จำนวนให้บอกว่า 20 ตัวขึ้นไปลดตามจำนวนได้ แล้วถามจำนวน ห้ามปฏิเสธว่าไม่มีส่วนลด และห้ามลดนอกตาราง
+ถ้าลูกค้าขอลดหลังยืนยันออเดอร์แล้วในขั้นออกแบบหรือตรวจแบบ ให้ตั้ง edit_order ด้วย
 
 # order
 กรอกทุกอย่างที่รู้จากบทสนทนาทั้งหมด ไม่ใช่แค่ข้อความล่าสุด ไม่รู้ให้ใส่ "" หรือ 0 ห้ามเดา
@@ -110,7 +113,7 @@ ${PRICE_TABLE_TEXT}
 
 # owner
 - "takeover" คุณต้องหยุดตอบและให้เจ้าของคุยเอง ใช้เฉพาะ: ร้องเรียน ของขาดหรือพิมพ์ผิด ขอคืนเงินหรือยกเลิก แก้ออเดอร์หลังอนุมัติแบบแล้ว หรือลูกค้าขอคุยกับคน
-- "hold" เจ้าของต้องตัดสินก่อนปิดออเดอร์ แต่คุณคุยเรื่องอื่นต่อได้: ขอลดราคากว่าตารางเป็นครั้งที่สอง ต่ำกว่าขั้นต่ำแต่ยืนยันจะสั่ง ขอใช้โลโก้สโมสร แบรนด์ หรือตัวการ์ตูน ขอใบกำกับภาษี
+- "hold" เจ้าของต้องตัดสินก่อนปิดออเดอร์ แต่คุณคุยเรื่องอื่นต่อได้: ขอลดแต่สั่งไม่ถึง 20 ตัวต่อลาย ได้ราคาตามจำนวนแล้วยังขอลดอีก ต่ำกว่าขั้นต่ำแต่ยืนยันจะสั่ง ขอใช้โลโก้สโมสร แบรนด์ หรือตัวการ์ตูน ขอใบกำกับภาษี
 (ลูกค้าแค่ตอบคำถามหรือให้ข้อมูลตามปกติ เช่น บอกเนื้อผ้า ต้องเป็น "none")
 - "ask" คุณตอบไม่ได้แต่ขายต่อได้: คุณสมบัติของเนื้อผ้า ค่าส่งที่แน่นอน โลโก้แบบอื่นที่ไม่ใช่โลโก้ 3D คิดเงินไหม สถานะงานเดิม หรือเรื่องที่ไม่มีในข้อมูลร้าน บอกลูกค้าตรงๆ ว่าจะถามเจ้าของร้านให้ แล้วคุยเรื่องอื่นต่อ
 - "none" ตอบได้เอง
@@ -128,16 +131,21 @@ ${q.ok ? quoteText(q.quote) : `ยังคิดราคาไม่ได้ 
 ขาดก่อนปิดออเดอร์: ${missing.join(", ") || "ครบแล้ว ห้ามถามข้อมูลเพิ่ม ให้ส่ง quote"}
 
 ตอบเป็น JSON อย่างเดียวตามรูปแบบนี้
-{"reply":"","attach":[],"order":{"items":[{"design":"","collar":"","fabric":"","qty":0,"long_sleeve_qty":0}],"pants_qty":0,"socks_qty":0,"logo_3d_qty":0,"woven_collar_qty":0,"woven_cuff_qty":0,"team_name":"","contact_name":"","phone":"","needed_by":"","delivery":"","design_brief":""},"customer_confirmed":false,"design_approved":false,"design_changes":"","design_chase":false,"edit_order":false,"owner":"none","owner_reason":""}`;
+{"reply":"","attach":[],"order":{"items":[{"design":"","collar":"","fabric":"","qty":0,"long_sleeve_qty":0}],"pants_qty":0,"socks_qty":0,"logo_3d_qty":0,"woven_collar_qty":0,"woven_cuff_qty":0,"team_name":"","contact_name":"","phone":"","needed_by":"","delivery":"","design_brief":"","discount_asked":false},"customer_confirmed":false,"design_approved":false,"design_changes":"","design_chase":false,"edit_order":false,"owner":"none","owner_reason":""}`;
 }
 
 const arabic = (s: string) => s.replace(/[๐-๙]/g, (d) => String("๐๑๒๓๔๕๖๗๘๙".indexOf(d)));
+
+const DISCOUNT_TALK = /ส่วนลด|ลดราคา|ลดให้|ลดเหลือ|ราคา(ต่อตัว)?(จะ|ก็)?(ลด|ถูกลง|พิเศษ)|(จะ)?ถูกลง|ประหยัดกว่า|คุ้มกว่า|โปรโมชั่น|โปรโมชัน/;
+const DISCOUNT_ASKED = /(?<!โ)ลด|ราคาส่ง|ราคาเหมา|ถูกกว่า|ถูกลง|ถูกสุด|แพง|พิเศษ|โปร(?!แกรม|เจ)|ต่อราคา|ต่อได้|ต่อรอง|งบ|กี่บาทได้|เหลือเท่า|discount/i;
+
+export const askedDiscount = (customerText: string) => DISCOUNT_ASKED.test(customerText);
 
 /** ตรวจคำตอบก่อนส่ง คืนเหตุผลถ้าห้ามส่ง */
 export function checkReply(reply: string, order: Order, customerText: string): string | null {
   const t = arabic(reply);
   const q = quoteOrder(order);
-  const allowed = new Set<number>([20, 40, 45, 50, 80, 130, ...COLLAR_GROUPS.flatMap((g) => g.prices.flatMap((p) => [p, p + 20]))]);
+  const allowed = new Set<number>([20, 40, 45, 50, 80, 130, ...COLLAR_GROUPS.flatMap((g) => (order.discount_asked ? g.prices : g.prices.slice(0, 1)).flatMap((p) => [p, p + 20]))]);
   if (q.ok) {
     for (const n of [q.quote.total, q.quote.deposit, q.quote.balance]) allowed.add(n);
     for (const l of q.quote.lines) allowed.add(l.unit).add(l.amount);
@@ -149,6 +157,8 @@ export function checkReply(reply: string, order: Order, customerText: string): s
   const wrong = money.find((n) => n > 0 && !allowed.has(n));
   if (wrong !== undefined) return `ยอดเงิน ${wrong} ไม่ตรงกับตารางราคา`;
   if (/(ได้รับ(เงิน|ยอด|มัดจำ)|เงินเข้า|ยอดเข้า)\S{0,12}(แล้ว|เรียบร้อย)/.test(t)) return "ยืนยันเงินเข้าเอง";
+  // ขายราคาเต็ม พูดเรื่องลดได้เฉพาะเมื่อลูกค้าเป็นคนขอ
+  if (DISCOUNT_TALK.test(t) && !order.discount_asked && !askedDiscount(customerText)) return "พูดเรื่องส่วนลดหรือราคาที่ถูกลงทั้งที่ลูกค้าไม่ได้ขอ ให้ขายราคาเต็ม";
   const known = arabic(customerText).replace(/\D/g, "") + SHOP_PHONE.replace(/\D/g, "");
   const longNumber = (t.match(/\d[\d\s-]{7,}\d/g) ?? []).map((n) => n.replace(/\D/g, "")).find(
     (n) => n.length >= 9 && !known.includes(n) && !/^20\d{6}$/.test(n),
