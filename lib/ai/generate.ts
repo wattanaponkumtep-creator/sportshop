@@ -40,7 +40,25 @@ function geminiKey(): string | null {
 }
 
 function anthropicKey(): string | null {
-  return process.env.ANTHROPIC_API_KEY?.trim() || null;
+  // วางจากมือถือมักมีช่องว่าง ขึ้นบรรทัด เครื่องหมายคำพูด หรือชื่อตัวแปรติดมา
+  const raw = process.env.ANTHROPIC_API_KEY?.replace(/\s+/g, "");
+  return raw?.match(/sk-ant-[\w-]+/)?.[0] ?? (raw || null);
+}
+
+/** เช็กว่าคีย์ Claude ใช้ได้ไหมโดยไม่เสียเครดิต บอกแค่รูปร่างของคีย์ ห้ามใส่ตัวคีย์ใน log */
+export async function checkClaudeKey(): Promise<string> {
+  const key = anthropicKey();
+  if (!key) return "no key";
+  const shape = `length=${key.length} prefix=${/^sk-ant-api\d\d-/.test(key) ? "api" : key.startsWith("sk-ant-") ? "other-sk-ant" : "wrong"}`;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      signal: AbortSignal.timeout(2000),
+    });
+    return `${res.ok ? "ok" : `rejected ${res.status}`} ${shape}`;
+  } catch {
+    return `unreachable ${shape}`;
+  }
 }
 
 /** เจ้าที่จะถูกใช้งานจริง (Gemini ฟรีมาก่อน) หรือ null ถ้ายังไม่ได้ตั้งคีย์ */

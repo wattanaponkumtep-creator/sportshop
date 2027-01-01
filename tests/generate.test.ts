@@ -70,3 +70,21 @@ test("แชท: ใช้ Claude ก่อน ถ้า Claude ใช้ไม�
   assert.deepEqual(await ask(), { ok: true, text: "ok" });
   delete process.env.ANTHROPIC_API_KEY;
 });
+
+test("คีย์ Claude ที่วางเกินมา ต้องดึงเฉพาะตัวคีย์ และไม่โชว์คีย์ในผลเช็ก", async () => {
+  const realFetch = globalThis.fetch;
+  let sent = "";
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    sent = (init.headers as Record<string, string>)["x-api-key"];
+    return new Response("{}", { status: 401 });
+  }) as typeof fetch;
+  process.env.ANTHROPIC_API_KEY = ' ANTHROPIC_API_KEY="sk-ant-api03-ab_c\n-9" ';
+  try {
+    const r = await (await import("@/lib/ai/generate")).checkClaudeKey();
+    assert.equal(sent, "sk-ant-api03-ab_c-9");
+    assert.match(r, /^rejected 401 length=19 prefix=api$/);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
