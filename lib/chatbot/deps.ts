@@ -28,12 +28,15 @@ function must<T>(res: { data: T; error: { message: string } | null }): T {
 export function createDeps(): Deps {
   const db = createServiceClient();
 
+  let deadline: number | undefined;
   const deps: Deps = {
     async llm({ system, turns, jsonSchema }) {
+      // Vercel ตัดงานที่ 60 วินาที ต้องเหลือเวลาส่งต่อให้เจ้าของถ้า AI ช้า
+      deadline ??= Date.now() + 38_000;
       const r = await generateText({
         system,
         messages: turns.map((t) => ({ role: t.role, text: t.text })),
-        jsonSchema, maxTokens: 4096, temperature: 0.3, prefer: "anthropic",
+        jsonSchema, maxTokens: 4096, temperature: 0.3, prefer: "anthropic", deadline,
       });
       if (!r.ok) throw new Error(r.error);
       return r.text;

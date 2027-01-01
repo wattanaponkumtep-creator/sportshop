@@ -71,7 +71,27 @@ export type GenerateOpts = {
   jsonSchema?: Record<string, unknown>;
   /** เลือกเจ้าเอง ถ้ามีคีย์ (ไม่ระบุ = Gemini ก่อน) */
   prefer?: AiProvider;
+  /** งานที่มีคนรอ: คิดสั้นลง และต้องจบก่อนเวลานี้ (epoch ms) ไม่งั้นคืน error */
+  deadline?: number;
 };
+
+/** รุ่นหนึ่งใช้ได้นานสุดเท่านี้เมื่อมี deadline แล้วสลับไปรุ่นถัดไป */
+const PER_MODEL_MS = 15_000;
+
+function timeLimit(opts: GenerateOpts, capMs = Infinity): { signal?: AbortSignal } {
+  if (!opts.deadline) return {};
+  return { signal: AbortSignal.timeout(Math.max(1, Math.min(capMs, opts.deadline - Date.now()))) };
+}
+
+const isTimeout = (e: unknown) => e instanceof Error && e.name === "TimeoutError";
+
+/** Gemini 3 ขึ้นไปใช้ thinkingLevel ส่วน 2.5 ใช้ thinkingBudget (0 = ไม่คิด) ส่งผิดแบบไม่ได้ */
+function quickThinking(model: string): Record<string, unknown> {
+  const v = versionOf(model);
+  if (v >= 3 || model === "gemini-flash-latest") return { thinkingConfig: { thinkingLevel: "low" } };
+  if (v === 2.5) return { thinkingConfig: { thinkingBudget: 0 } };
+  return {};
+}
 
 function resolveTurns(opts: GenerateOpts): ChatMessage[] {
   if (opts.messages && opts.messages.length > 0) {
@@ -113,10 +133,11 @@ function versionOf(name: string): number {
 }
 
 /** ค้นรุ่น Flash (เสถียร) ที่คีย์นี้ใช้ generateContent ได้จริง เรียงดีสุดก่อน */
-async function listGeminiFlashModels(key: string): Promise<string[]> {
+async function listGeminiFlashModels(key: string, opts: GenerateOpts): Promise<string[]> {
   try {
     const res = await fetch(`${GEMINI_API_BASE}?pageSize=1000`, {
       headers: { "x-goog-api-key": key },
+      ...timeLimit(opts, 4_000),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as {
@@ -139,10 +160,11 @@ async function listGeminiFlashModels(key: string): Promise<string[]> {
 }
 
 /** รายชื่อรุ่นที่จะลองเรียกตามลำดับ (flash ใหม่สุด → flash-lite → รุ่นสำรอง) */
-async function geminiCandidates(key: string): Promise<string[]> {
+async function geminiCandidates(key: string, opts: GenerateOpts): Promise<string[]> {
   const override = process.env.GEMINI_MODEL?.trim();
   if (override) return [override.replace(/^models\//, "")];
-  const discovered = await listGeminiFlashModels(key);
+  // มีคนรออยู่และรู้แล้วว่ารุ่นไหนใช้ได้ ไม่ต้องค้นใหม่
+  const discovered = opts.deadline && cachedGeminiModel ? [] : await listGeminiFlashModels(key, opts);
   const flashes = discovered.filter((n) => !n.includes("lite"));
   const lites = discovered.filter((n) => n.includes("lite"));
   const ordered = [
@@ -174,15 +196,15 @@ function geminiErrorHint(status: number, detail: string): string {
 
 async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiResult> {
   const key = geminiKey()!;
-  const candidates = await geminiCandidates(key);
-  const body = JSON.stringify({
+  const candidates = await geminiCandidates(key, opts);
+  const bodyFor = (model: string) => JSON.stringify({
     ...(opts.system ? { system_instruction: { parts: [{ text: opts.system }] } } : {}),
     contents: turns.map((t) => ({
       role: t.role === "assistant" ? "model" : "user",
       parts: [{ text: t.text }],
     })),
     generationConfig: {
-      temperature: opts.temperature ?? 0.7,
+      ...(opts.deadline ? quickThinking(model) : { temperature: opts.temperature ?? 0.7 }),
       maxOutputTokens: opts.maxTokens ?? 1024,
       ...(opts.jsonSchema ? { responseMimeType: "application/json" } : {}),
     },
@@ -193,11 +215,22 @@ async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
 
   // ลองไล่ทีละรุ่น: ได้ผล→ตอบเลย, รุ่นเลิกใช้/โหลดเต็ม→ลองรุ่นถัดไป, คีย์/สิทธิ์ผิด→หยุด
   const tryModel = async (model: string): Promise<AiResult | "next"> => {
-    const res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body,
-    });
+    if (opts.deadline && Date.now() >= opts.deadline) return { ok: false, error: "AI ตอบไม่ทันเวลา" };
+    let res: Response;
+    try {
+      res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: bodyFor(model),
+        ...timeLimit(opts, PER_MODEL_MS),
+      });
+    } catch (e) {
+      if (!isTimeout(e)) throw e;
+      console.warn(`[ai] ${model} ตอบช้าเกินกำหนด`);
+      lastModelErr = `รุ่น ${model} ตอบช้าเกินกำหนด`;
+      if (cachedGeminiModel === model) cachedGeminiModel = null;
+      return "next";
+    }
 
     if (res.status === 404) {
       lastModelErr = `รุ่น ${model} ไม่พร้อมใช้งาน`;
@@ -266,6 +299,7 @@ async function callClaude(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
   const key = anthropicKey()!;
   const res = await fetch(ANTHROPIC_API, {
     method: "POST",
+    ...timeLimit(opts),
     headers: {
       "content-type": "application/json",
       "x-api-key": key,
