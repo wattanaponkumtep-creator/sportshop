@@ -77,6 +77,8 @@ export type GenerateOpts = {
 
 /** รุ่นหนึ่งใช้ได้นานสุดเท่านี้เมื่อมี deadline แล้วสลับไปรุ่นถัดไป */
 const PER_MODEL_MS = 12_000;
+/** Claude ได้เวลานานกว่า แต่ยังเหลือให้ Gemini ตอบแทน */
+const CLAUDE_MS = 20_000;
 
 function timeLimit(opts: GenerateOpts, capMs = Infinity): { signal?: AbortSignal } {
   if (!opts.deadline) return {};
@@ -113,13 +115,28 @@ export async function generateText(opts: GenerateOpts): Promise<AiResult> {
   const turns = resolveTurns(opts);
   if (turns.length === 0) return { ok: false, error: "ยังไม่มีข้อความให้ AI ตอบ" };
 
-  try {
-    return provider === "gemini"
-      ? await callGemini(opts, turns)
-      : await callClaude(opts, turns);
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "เกิดข้อผิดพลาดในการเรียก AI" };
+  const first = await callProvider(provider, opts, turns);
+  // งานที่มีคนรอ: Claude ล่ม ช้า หรือเครดิตหมด ให้ Gemini ตอบแทนถ้ามีคีย์
+  if (!first.ok && provider === "anthropic" && opts.deadline && geminiKey()) {
+    return callProvider("gemini", opts, turns);
   }
+  return first;
+}
+
+async function callProvider(provider: AiProvider, opts: GenerateOpts, turns: ChatMessage[]): Promise<AiResult> {
+  const start = Date.now();
+  let result: AiResult;
+  try {
+    result = provider === "gemini" ? await callGemini(opts, turns) : await callClaude(opts, turns);
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message : "เกิดข้อผิดพลาดในการเรียก AI" };
+  }
+  if (opts.deadline) {
+    const line = `[ai] ${provider} ${Date.now() - start}ms`;
+    if (result.ok) console.info(line, "ok");
+    else console.warn(line, result.error);
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------- Gemini (ฟรี)
@@ -300,7 +317,7 @@ async function callClaude(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
   const key = anthropicKey()!;
   const res = await fetch(ANTHROPIC_API, {
     method: "POST",
-    ...timeLimit(opts),
+    ...timeLimit(opts, CLAUDE_MS),
     headers: {
       "content-type": "application/json",
       "x-api-key": key,

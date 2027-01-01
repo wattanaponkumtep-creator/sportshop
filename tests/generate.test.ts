@@ -50,3 +50,22 @@ test("มี deadline: คิดสั้นตามแบบของแต่
   assert.equal(calls[2].config.thinkingConfig, undefined);
   assert.equal(calls[2].config.temperature, 0.7);
 });
+
+test("แชท: ใช้ Claude ก่อน ถ้า Claude ใช้ไม่ได้ให้ Gemini ตอบแทน", async () => {
+  const calls = fakeGemini([]);
+  const gemini = globalThis.fetch;
+  process.env.ANTHROPIC_API_KEY = "test";
+  let claudeOk = true;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (!String(url).includes("anthropic")) return gemini(url, init);
+    return claudeOk
+      ? Response.json({ content: [{ type: "text", text: "claude" }] })
+      : Response.json({ error: { message: "credit balance is too low" } }, { status: 400 });
+  }) as typeof fetch;
+  const ask = () => generateText({ prompt: "x", prefer: "anthropic", deadline: Date.now() + 5000 });
+  assert.deepEqual(await ask(), { ok: true, text: "claude" });
+  assert.equal(calls.length, 0);
+  claudeOk = false;
+  assert.deepEqual(await ask(), { ok: true, text: "ok" });
+  delete process.env.ANTHROPIC_API_KEY;
+});
