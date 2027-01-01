@@ -76,7 +76,7 @@ export type GenerateOpts = {
 };
 
 /** รุ่นหนึ่งใช้ได้นานสุดเท่านี้เมื่อมี deadline แล้วสลับไปรุ่นถัดไป */
-const PER_MODEL_MS = 15_000;
+const PER_MODEL_MS = 12_000;
 
 function timeLimit(opts: GenerateOpts, capMs = Infinity): { signal?: AbortSignal } {
   if (!opts.deadline) return {};
@@ -170,7 +170,8 @@ async function geminiCandidates(key: string, opts: GenerateOpts): Promise<string
   const ordered = [
     ...(cachedGeminiModel ? [cachedGeminiModel] : []),
     flashes[0],
-    flashes[1],
+    // มีคนรอ: ถ้ารุ่นใหม่สุดช้า ใช้ 2.5 ที่ปิดการคิดได้ ดีกว่ารอรุ่นที่ต้องคิดอีกตัว
+    opts.deadline ? "gemini-2.5-flash" : flashes[1],
     lites[0], // เผื่อ flash โหลดเต็ม → flash-lite มักว่างกว่า
     ...GEMINI_FALLBACK_MODELS,
   ].filter(Boolean) as string[];

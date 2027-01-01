@@ -113,7 +113,7 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   await say("ราคาเท่าไหร่ครับ");
   assert.match(w.sent.at(-1)!, /ราคาต่อตัว/);
   await say("คอกลม 15 ตัว ...");
-  assert.match(w.sent.at(-1)!, /รวม 2,700 บาท[\s\S]*1,350[\s\S]*ยืนยัน/);
+  assert.match(w.sent.slice(-3).join("\n"), /รวม 2,700 บาท[\s\S]*1,350[\s\S]*ยืนยัน/);
   assert.equal(w.quotes, 0);
   await say("ยืนยันครับ");
   assert.equal(w.quotes, 1);
@@ -136,7 +136,7 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   w.script = [{ design_approved: true }];
   await say("อนุมัติแบบ");
   assert.equal(w.convs[0].stage, "awaiting_deposit");
-  assert.match(w.sent.at(-1)!, /มัดจำ 1,350 บาท[\s\S]*ธนาคารทดสอบ/);
+  assert.match(w.sent.slice(-3).join("\n"), /มัดจำ 1,350 บาท[\s\S]*ธนาคารทดสอบ/);
   await say("", "Ucust", "image");
   assert.equal(w.convs[0].stage, "slip_sent");
   assert.match(w.owner.at(-1)!, /1,350[\s\S]*รับเงิน 1/);
@@ -153,7 +153,7 @@ test("ยืนยันพร้อมเปลี่ยนจำนวน ต�
   w.script = [{ order: order(FULL) }, { order: more, customer_confirmed: true }, { order: more, customer_confirmed: true }];
   await say("a"); await say("เอา 20 ตัว ยืนยัน");
   assert.equal(w.quotes, 0);
-  assert.match(w.sent.at(-1)!, /3,500/);
+  assert.match(w.sent.slice(-3).join("\n"), /3,500/);
   await say("ยืนยัน");
   assert.equal(w.quotes, 1);
 });
@@ -234,7 +234,7 @@ test("แก้จำนวนระหว่างออกแบบ ต้อ�
   w.script = [{ order: order(FULL) }, { order: order(FULL), customer_confirmed: true }, { order: more, edit_order: true }, { order: more, customer_confirmed: true }];
   await say("a"); await say("ยืนยัน"); await say("เพิ่มเป็น 20 ตัว");
   assert.equal(w.convs[0].stage, "selling");
-  assert.match(w.sent.at(-1)!, /3,500/);
+  assert.match(w.sent.slice(-3).join("\n"), /3,500/);
   await say("ยืนยัน");
   assert.equal(w.convs[0].stage, "designing");
 });
@@ -259,7 +259,7 @@ test("งานด่วน: เจ้าของพิมพ์ ต่อ แ�
   await say("ส่งแบบ 1", OWNER);
   assert.match(w.sent.at(-1)!, /ยังไม่ได้ยืนยันสั่งซื้อ[\s\S]*ต่อ 1/);
   await say("ต่อ 1", OWNER);
-  assert.match(w.pushed.at(-1)!, /สรุปราคา[\s\S]*ยืนยัน/);
+  assert.match(w.pushed.at(-1)!, /สรุปให้ตามนี้[\s\S]*ยืนยัน/);
   const n = w.pushed.length;
   await say("ต่อ 1", OWNER);
   assert.equal(w.pushed.length, n); // พิมพ์ซ้ำไม่ส่งซ้ำ
@@ -275,4 +275,13 @@ test("พิมพ์ ต่อ ตอนข้อมูลยังไม่ค
   await say("ต่อ1", OWNER);
   assert.match(w.pushed.at(-1)!, /ขอข้อมูลเพิ่ม[\s\S]*เนื้อผ้า[\s\S]*ไมโคร/);
   assert.match(w.sent.at(-1)!, /ขาด: เนื้อผ้า/);
+});
+
+test("ข้อความถึงลูกค้าไม่มีคำแบบระบบ และแยกข้อความตามบรรทัดว่าง", async () => {
+  const { w, say } = world();
+  w.script = [{ reply: "ได้ครับ\n\nราคาตามนี้เลย", order: order({ items: [item("คอกลม", 25)], logo_3d_qty: 25 }), attach: ["quote"] }];
+  await say("คอกลม 25 ตัว โลโก้ 3D จุดเดียว");
+  assert.deepEqual(w.sent.slice(0, 2), ["ได้ครับ", "ราคาตามนี้เลย"]);
+  assert.match(w.sent[2], /โลโก้ 3D 25 จุด จุดละ 45 = 1,125\nรวม 5,500 บาทครับ/);
+  assert.doesNotMatch(w.sent.join(), /ระบบ|สรุปราคา|×/);
 });

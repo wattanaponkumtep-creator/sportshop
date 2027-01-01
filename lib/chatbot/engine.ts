@@ -2,7 +2,7 @@
 // ไม่ผูกกับ LINE, Facebook หรือฐานข้อมูลโดยตรง เพื่อให้ทดสอบได้โดยไม่แตะระบบจริง
 import { think, type BotReply, type Llm, type Stage, type Turn } from "./brain";
 import { FABRICS, PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
-import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteText, type Order, type Quote } from "./order";
+import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteChat, quoteText, type Order, type Quote } from "./order";
 
 export type Channel = "line" | "messenger";
 export type Conversation = {
@@ -61,8 +61,9 @@ export interface Deps {
 }
 
 const DEBOUNCE_MS = 2500;
+const ASK_CONFIRM = "โอเคตามนี้ไหมครับ ถ้าโอเคตอบ ยืนยัน มาได้เลย เดี๋ยวขึ้นแบบให้ดูฟรีครับ";
 const ALERT_EVERY_MS = 60 * 60_000;
-const HANDOFF_TEXT = "เรื่องนี้ขอให้เจ้าของร้านมาตอบเองนะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ";
+const HANDOFF_TEXT = "ขอเช็กกับเจ้าของร้านแป๊บนึงนะครับ เดี๋ยวตอบกลับครับ";
 
 const who = (c: Conversation) =>
   `#${c.ref} ${c.name ?? "ลูกค้า"} (${c.channel === "line" ? "LINE" : "Facebook"})`;
@@ -101,7 +102,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
 
   if (m.kind === "image" && (await d.moveStage(conv.id, ["awaiting_deposit"], "slip_sent"))) {
     const q = quoteOrder(conv.order);
-    await send(m, conv, d, ["ได้รับรูปสลิปแล้วครับ รอเจ้าของร้านตรวจยอดเงินสักครู่ แล้วจะแจ้งยืนยันในแชทนี้นะครับ"]);
+    await send(m, conv, d, ["ได้รับสลิปแล้วครับ ขอเช็กยอดแป๊บนึงนะครับ"]);
     await alertOwner(conv, s, d, [
       `ลูกค้าส่งรูปหลังขอมัดจำ น่าจะเป็นสลิป ยอดที่ต้องได้ ${q.ok ? baht(q.quote.deposit) : "?"} บาท`,
       `เปิดแอปธนาคารเช็กเงินเข้าก่อน แล้วพิมพ์ในแชทนี้: รับเงิน ${conv.ref}`,
@@ -155,12 +156,12 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if (selling) {
     if (out.owner !== "takeover" && !conv.ownerCleared && !q.ok && q.needsOwner) {
       await d.save(conv.id, { order });
-      await takeover(m, current, s, d, q.needsOwner, "แบบนี้ขอให้เจ้าของร้านเช็กและเสนอราคาให้นะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ");
+      await takeover(m, current, s, d, q.needsOwner, "แบบนี้ขอเช็กราคากับเจ้าของร้านก่อนนะครับ เดี๋ยวแจ้งกลับครับ");
       return;
     }
     if (out.owner !== "takeover" && !conv.ownerCleared && q.ok && isRush(order, d.now())) {
       await d.save(conv.id, { order });
-      await takeover(m, current, s, d, `งานด่วน ต้องใช้ ${order.needed_by}`, "วันที่ต้องใช้ค่อนข้างกระชั้น ขอให้เจ้าของร้านเช็กคิวผลิตก่อนนะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ");
+      await takeover(m, current, s, d, `งานด่วน ต้องใช้ ${order.needed_by}`, "วันที่ใช้กระชั้นนิดนึงครับ ขอเช็กคิวผลิตให้ก่อนนะครับ เดี๋ยวแจ้งกลับครับ");
       return;
     }
     // ยืนยันได้เฉพาะยอดที่ลูกค้าเห็นล่าสุด ไม่ใช่ยอดที่เพิ่งเปลี่ยนในข้อความนี้
@@ -181,11 +182,14 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   // ข้อมูลครบแต่ลูกค้ายังไม่เห็นยอดล่าสุด ให้แนบสรุปเสมอ ไม่อย่างนั้นจะยืนยันไม่ได้
   const ready = selling && q.ok && !missingToClose(order).length;
   if (ready && conv.quotedKey !== key) attach.add("quote");
-  const texts = [out.reply];
+  // เว้นบรรทัด = แยกเป็นคนละข้อความ เหมือนคนพิมพ์
+  const texts = out.reply.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean).slice(0, 2);
   if (attach.has("price_table")) texts.push(PRICE_TABLE_TEXT);
   if (attach.has("size_chart")) texts.push(SIZE_CHART_TEXT);
   const showQuote = attach.has("quote") && q.ok;
-  if (showQuote) texts.push(quoteText(q.quote) + (ready ? "\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ" : ""));
+  if (showQuote) texts.push(quoteChat(q.quote));
+
+  if (showQuote && ready) texts.push(ASK_CONFIRM);
 
   await send(m, current, d, texts);
   await d.save(conv.id, { order, ...(showQuote ? { quotedKey: key } : {}) });
@@ -211,8 +215,9 @@ async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d:
   const quotation = test ? null : await d.saveQuotation(c, q);
   if (quotation) await d.save(c.id, { quotationId: quotation.id });
   await send(m, c, d, [
-    `รับออเดอร์แล้วครับ${quotation ? ` เลขที่ ${quotation.code}` : ""}\n\n${quoteText(q)}`,
-    "ยังไม่ต้องโอนนะครับ เจ้าของร้านจะออกแบบให้ฟรีและส่งให้ดูในแชทนี้ แก้ได้จนพอใจ ถูกใจแล้วค่อยมัดจำครับ ระหว่างนี้ส่งโลโก้ รูปตัวอย่าง และรายชื่อ เบอร์ ไซส์ทีละตัวมาได้เลยครับ",
+    `รับออเดอร์แล้วครับ ขอบคุณมากครับ${quotation ? `\nเลขที่ ${quotation.code}` : ""} ยอดรวม ${baht(q.total)} บาท`,
+    "ยังไม่ต้องโอนนะครับ เดี๋ยวทางร้านขึ้นแบบให้ดูก่อน แก้ได้จนพอใจเลย",
+    "ระหว่างนี้ส่งโลโก้ รูปตัวอย่าง แล้วก็รายชื่อ เบอร์ ไซส์ มาได้เลยครับ",
   ]);
   await alertOwner(c, s, d, [
     `${test ? "[ทดสอบ] " : ""}ลูกค้ายืนยันออเดอร์แล้ว รอคุณออกแบบ ${quotation?.code ?? ""}`,
@@ -233,7 +238,8 @@ async function askDeposit(m: Inbound, c: Conversation, s: Settings, d: Deps) {
   if (!(await d.moveStage(c.id, ["design_review"], "awaiting_deposit"))) return;
   if (c.quotationId) await d.noteQuotation(c.quotationId, "ลูกค้าอนุมัติแบบแล้วในแชท");
   await send(m, c, d, [
-    `ขอบคุณที่อนุมัติแบบครับ มัดจำ ${baht(q.quote.deposit)} บาท จากยอดรวม ${baht(q.quote.total)} บาท โอนได้ที่\n${bank}\n\nโอนแล้วส่งรูปสลิปในแชทนี้ได้เลยครับ ร้านจะเริ่มผลิตหลังยืนยันยอด`,
+    `ขอบคุณครับ งั้นใช้แบบนี้เลยนะครับ\nมัดจำ ${baht(q.quote.deposit)} บาท จากยอด ${baht(q.quote.total)} บาท โอนได้ที่\n${bank}`,
+    "โอนแล้วส่งสลิปมาได้เลยครับ เช็กยอดเสร็จแล้วเริ่มผลิตให้เลย",
   ]);
   await alertOwner(c, s, d, `ลูกค้าอนุมัติแบบแล้ว บอทส่งบัญชีและขอมัดจำ ${baht(q.quote.deposit)} บาทให้แล้ว`);
 }
@@ -311,11 +317,11 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     if (c.mode === "human" && c.stage === "selling" && (q.ok || missing.length)) {
       const ready = q.ok && !missing.length;
       const fabricHint = missing.includes("เนื้อผ้า")
-        ? `\n\nเนื้อผ้าที่ไม่คิดเพิ่ม: ${Object.keys(FABRICS).filter((f) => !FABRICS[f]).join(" ")}\nบวกตัวละ 20 บาท: ${Object.keys(FABRICS).filter((f) => FABRICS[f]).join(" ")}`
+        ? `\n\nผ้าที่ไม่บวกเพิ่มมี ${Object.keys(FABRICS).filter((f) => !FABRICS[f]).join(" ")}\nส่วน ${Object.keys(FABRICS).filter((f) => FABRICS[f]).join(" ")} บวกตัวละ 20 ครับ`
         : "";
       const ask = ready
-        ? `ขอบคุณที่รอครับ สรุปออเดอร์ตามนี้ครับ\n\n${quoteText(q.quote)}\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ`
-        : `ขอบคุณที่รอครับ รบกวนขอข้อมูลเพิ่มก่อนสรุปออเดอร์ครับ: ${missing.join(", ")}${fabricHint}`;
+        ? `ขอบคุณที่รอครับ สรุปให้ตามนี้ครับ\n\n${quoteChat(q.quote)}\n\n${ASK_CONFIRM}`
+        : `ขอบคุณที่รอครับ ขอข้อมูลเพิ่มอีกนิดนะครับ ${missing.join(" กับ ")}${fabricHint}`;
       const error = await d.push(c, [ask]);
       if (error) return say(`บอทคุยต่อแล้ว แต่ส่งข้อความถึง ${who(c)} ไม่สำเร็จ: ${error}`);
       await d.addMessage(c.id, "bot", "text", ask);
@@ -337,7 +343,7 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
       return say(`${who(c)} ยังไม่ได้ยืนยันสั่งซื้อ จึงยังส่งแบบไม่ได้\n${c.mode === "human" ? `พิมพ์ ต่อ ${ref} ให้บอทชวนลูกค้ายืนยันก่อน` : "รอลูกค้ายืนยันออเดอร์ก่อน บอทจะแจ้งคุณเอง"}`);
     }
     await d.save(c.id, { mode: "bot" });
-    const ask = ["ส่งแบบเสื้อให้ดูแล้วครับ", rest, "ถ้าถูกใจพิมพ์ว่า อนุมัติแบบ ได้เลย หรืออยากแก้ตรงไหนบอกได้ครับ แก้ฟรีครับ"].filter(Boolean).join("\n");
+    const ask = ["ส่งแบบให้ดูแล้วนะครับ", rest, "โอเคไหมครับ อยากแก้ตรงไหนบอกได้เลย ถ้าโอเคแล้วตอบ อนุมัติแบบ มาได้เลยครับ"].filter(Boolean).join("\n");
     const error = await d.push(c, [ask]);
     if (error) return say(`ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}`);
     await d.addMessage(c.id, "bot", "text", ask);
@@ -348,7 +354,7 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     return say(`${who(c)} ไม่ได้อยู่ขั้นรอมัดจำ หรือยืนยันไปแล้ว`);
   }
   if (c.quotationId) await d.noteQuotation(c.quotationId, "ได้รับมัดจำแล้ว (เจ้าของยืนยันทาง LINE)");
-  const thanks = "ร้านได้รับมัดจำเรียบร้อยแล้ว ขอบคุณครับ ถ้ายังไม่ได้ส่งรายชื่อ เบอร์ และไซส์ทีละตัว ส่งมาได้เลยครับ ร้านจะตรวจให้ครบก่อนส่งผลิต";
+  const thanks = "ได้รับมัดจำแล้วครับ ขอบคุณมากครับ ถ้ายังไม่ได้ส่งรายชื่อ เบอร์ ไซส์ ส่งมาได้เลยนะครับ เดี๋ยวเช็กให้ครบก่อนผลิต";
   const error = await d.push(c, [thanks]);
   if (!error) await d.addMessage(c.id, "bot", "text", thanks);
   return say([

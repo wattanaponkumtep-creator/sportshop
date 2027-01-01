@@ -143,3 +143,17 @@ export function quoteText(q: Quote): string {
     `ที่เหลือ ${baht(q.balance)} บาท พร้อมค่าส่ง จ่ายเมื่อเสื้อผลิตเสร็จ ก่อนส่งของ`,
   ].join("\n");
 }
+
+/** สรุปราคาแบบที่แอดมินพิมพ์ในแชท (quoteText เป็นแบบละเอียดสำหรับเจ้าของ) */
+export function quoteChat(q: Quote): string {
+  const unit = (label: string) => (label.startsWith("โลโก้") ? "จุด" : label.startsWith("ถุงเท้า") ? "คู่" : "ตัว");
+  return [
+    ...q.lines.map((l) => {
+      const label = l.label.replace(" (ผ้ากลุ่มไม่บวกเพิ่ม)", "").replace(" (จุด)", "");
+      return `${label} ${l.qty} ${unit(label)} ${unit(label)}ละ ${baht(l.unit)} = ${baht(l.amount)}`;
+    }),
+    `รวม ${baht(q.total)} บาทครับ ยังไม่รวมค่าส่ง`,
+    "",
+    `มัดจำ ${baht(q.deposit)} หลังโอเคกับแบบแล้ว ที่เหลือจ่ายตอนเสื้อเสร็จก่อนส่งครับ`,
+  ].join("\n");
+}
