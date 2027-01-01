@@ -122,9 +122,16 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   assert.match(w.owner.at(-1)!, /QT700001[\s\S]*quotations\/q1/);
   assert.match(w.owner.at(-1)!, /ส่งแบบ 1/);
   // อนุมัติก่อนเห็นแบบไม่นับ และรูประหว่างออกแบบไม่ใช่สลิป
-  w.script = [{ design_approved: true }, {}];
+  w.script = [{ design_approved: true }];
   await say("โอเค"); await say("", "Ucust", "image");
   assert.equal(w.convs[0].stage, "designing");
+  assert.match(w.sent.at(-1)!, /ได้รับรูปแล้ว/);
+  assert.match(w.owner.at(-1)!, /อาจเป็นรูปอ้างอิงหรือสลิป/);
+  // ขอแก้ลายโดยราคาเท่าเดิม ไม่ย้อนไปยืนยันออเดอร์ซ้ำ
+  w.script = [{ edit_order: true, order: { ...w.convs[0].order, design_brief: "ตามรูปตัวอย่าง" } }];
+  await say("เอาแบบนี้ครับ");
+  assert.equal(w.convs[0].stage, "designing");
+  assert.match(w.owner.at(-1)!, /ขอแก้หรือเพิ่มในแบบ: เอาแบบนี้/);
   await say("ส่งแบบ 1", OWNER);
   assert.match(w.pushed.at(-1)!, /อนุมัติแบบ/);
   w.script = [{ design_changes: "ขอสีเข้มขึ้น" }];

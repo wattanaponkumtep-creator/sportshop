@@ -81,6 +81,8 @@ function orderSummary(o: Order): string {
   ].filter(Boolean).join("\n");
 }
 
+const IMAGE_TEXT = "[ลูกค้าส่งรูปภาพ]";
+
 const isOwner = (s: Settings, m: Inbound) => m.channel === "line" && s.ownerLineIds.includes(m.externalId);
 
 export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
@@ -90,7 +92,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if (s.mode === "off" || (s.mode === "test" && !owner)) return;
 
   const conv = await d.conversation(m.channel, m.externalId, s);
-  const body = m.kind === "text" ? m.text : `[ลูกค้าส่ง${m.kind === "image" ? "รูปภาพ" : m.kind === "sticker" ? "สติกเกอร์" : "ไฟล์หรือสื่ออื่น"}]`;
+  const body = m.kind === "text" ? m.text : m.kind === "image" ? IMAGE_TEXT : `[ลูกค้าส่ง${m.kind === "sticker" ? "สติกเกอร์" : "ไฟล์หรือสื่ออื่น"}]`;
   const seq = await d.addMessage(conv.id, "customer", m.kind, body, m.messageId);
   if (seq === null) return; // ระบบส่งข้อความเดิมซ้ำ
 
@@ -117,7 +119,19 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
 
   const turns = await d.history(conv.id);
   const canEdit = conv.stage === "designing" || conv.stage === "design_review";
-  const isSelling = (r: BotReply) => conv.stage === "selling" || (canEdit && r.edit_order);
+
+  // หลังยืนยันออเดอร์ รูปที่มาเดี่ยวๆ อาจเป็นแบบอ้างอิงหรือสลิป บอทมองไม่เห็น จึงไม่ให้ AI เดา
+  const waiting = turns.slice(turns.findLastIndex((t) => t.role === "assistant") + 1);
+  if (conv.stage !== "selling" && waiting.length && waiting.every((t) => t.text === IMAGE_TEXT)) {
+    await send(m, conv, d, ["ได้รับรูปแล้วครับ เดี๋ยวทางร้านเปิดดูให้นะครับ"]);
+    await alertOwner(conv, s, d, `ลูกค้าส่งรูปมา อาจเป็นรูปอ้างอิงหรือสลิป เปิดดูในแชทร้านครับ${canEdit ? "\nตอนนี้ยังไม่ได้ขอมัดจำ" : ""}`);
+    return;
+  }
+
+  // แก้แค่ลายหรือสีโดยราคาเท่าเดิม ไม่ต้องให้ลูกค้ายืนยันออเดอร์ซ้ำ
+  const priced = (o: Order) => orderKey({ ...o, design_brief: "", items: o.items.map((i) => ({ ...i, design: "" })) });
+  const isSelling = (r: BotReply) =>
+    conv.stage === "selling" || (canEdit && r.edit_order && priced(mergeOrder(conv.order, r.order)) !== priced(conv.order));
   const merge = (r: BotReply) => (isSelling(r) ? mergeOrder(conv.order, r.order) : conv.order);
   let out: BotReply | null = null;
   try {
@@ -143,13 +157,14 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     if (!(await d.moveStage(conv.id, [conv.stage], "selling"))) return;
     await alertOwner(current, s, d, `ลูกค้าขอแก้ออเดอร์ พักงานออกแบบไว้ก่อน บอทกำลังสรุปราคาใหม่: ${body.slice(0, 300)}`);
   } else if (canEdit && out.owner !== "takeover") {
-    if (conv.stage === "design_review" && out.design_approved && !out.design_changes) {
+    if (conv.stage === "design_review" && out.design_approved && !out.design_changes && !out.edit_order) {
       await askDeposit(m, current, s, d);
       return;
     }
-    if (out.design_changes) {
+    const changes = out.design_changes || (out.edit_order ? body.slice(0, 300) : "");
+    if (changes) {
       await d.moveStage(conv.id, ["design_review"], "designing");
-      await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${out.design_changes}\nส่งแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${conv.ref}`);
+      await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${changes}\nส่งแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${conv.ref}`);
     }
   }
 
