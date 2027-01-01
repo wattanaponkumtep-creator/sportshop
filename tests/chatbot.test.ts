@@ -238,7 +238,7 @@ test("ไม่ตอบซ้ำ ไม่แทรกลูกค้าเด�
 test("แก้จำนวนระหว่างออกแบบ ต้องยืนยันยอดใหม่ก่อน", async () => {
   const { w, say } = world();
   const more = order({ ...FULL, items: [item("คอกลม", 20)] });
-  w.script = [{ order: order(FULL) }, { order: order(FULL), customer_confirmed: true }, { order: more, edit_order: true }, { order: more, customer_confirmed: true }];
+  w.script = [{ order: order(FULL) }, { order: more, edit_order: true }];
   await say("a"); await say("ยืนยัน"); await say("เพิ่มเป็น 20 ตัว");
   assert.equal(w.convs[0].stage, "selling");
   assert.match(w.sent.slice(-3).join("\n"), /3,500/);
@@ -291,4 +291,27 @@ test("ข้อความถึงลูกค้าไม่มีคำแ�
   assert.deepEqual(w.sent.slice(0, 2), ["ได้ครับ", "ราคาตามนี้เลย"]);
   assert.match(w.sent[2], /โลโก้ 3D 25 จุด จุดละ 45 = 1,125\nรวม 5,500 บาทครับ/);
   assert.doesNotMatch(w.sent.join(), /ระบบ|สรุปราคา|×/);
+});
+
+test("คำว่า ยืนยัน และ อนุมัติแบบ ตัดสินในโค้ด แม้ AI จะเอาคำขอแก้เก่ามานับซ้ำ", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order(FULL) }];
+  await say("a");
+  const calls = w.llmCalls;
+  await say("ยืนยันครับ");
+  assert.equal(w.convs[0].stage, "designing");
+  await say("ส่งแบบ 1", OWNER);
+  w.script = [{ design_changes: "สีเข้มขึ้น" }];
+  await say("ขอสีเข้มขึ้นครับ");
+  await say("ส่งแบบ 1", OWNER);
+  await say("อนุมัติแบบครับ");
+  assert.equal(w.convs[0].stage, "awaiting_deposit");
+  assert.equal(w.llmCalls, calls + 1);
+  // มีเงื่อนไขต่อท้าย ไม่ใช่การอนุมัติ
+  const b = world();
+  b.w.script = [{ order: order(FULL) }];
+  await b.say("a"); await b.say("ยืนยัน"); await b.say("ส่งแบบ 1", OWNER);
+  b.w.script = [{ design_changes: "แก้เบอร์ 9" }];
+  await b.say("อนุมัติแบบครับ แต่แก้เบอร์ 9");
+  assert.equal(b.w.convs[0].stage, "designing");
 });

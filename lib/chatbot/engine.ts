@@ -61,6 +61,9 @@ export interface Deps {
 }
 
 const DEBOUNCE_MS = 2500;
+const POLITE = "\\s*(นะ)?\\s*(ครับ(ผม)?|คับ|ครัช|ค่ะ|คะ|ค่า|จ้า|จ้ะ)?\\s*[.!]*$";
+const APPROVE = new RegExp(`^(โอเค\\s*)?อนุมัติ(แบบ)?(แล้ว|เลย)?${POLITE}`);
+const CONFIRM = new RegExp(`^(โอเค\\s*)?ยืนยัน(ออเดอร์|สั่ง|ตามนี้)?(เลย)?${POLITE}`);
 const ASK_CONFIRM = "โอเคตามนี้ไหมครับ ถ้าโอเคตอบ ยืนยัน มาได้เลย เดี๋ยวขึ้นแบบให้ดูฟรีครับ";
 const ALERT_EVERY_MS = 60 * 60_000;
 const HANDOFF_TEXT = "ขอเช็กกับเจ้าของร้านแป๊บนึงนะครับ เดี๋ยวตอบกลับครับ";
@@ -126,6 +129,22 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     await send(m, conv, d, ["ได้รับรูปแล้วครับ เดี๋ยวทางร้านเปิดดูให้นะครับ"]);
     await alertOwner(conv, s, d, `ลูกค้าส่งรูปมา อาจเป็นรูปอ้างอิงหรือสลิป เปิดดูในแชทร้านครับ${canEdit ? "\nตอนนี้ยังไม่ได้ขอมัดจำ" : ""}`);
     return;
+  }
+
+  // คำที่บอทบอกให้ลูกค้าตอบเอง ตัดสินในโค้ด ไม่ให้ AI ตีความผิด (เฉพาะเมื่อเป็นข้อความเดียวที่ยังไม่ได้ตอบ)
+  if (m.kind === "text" && waiting.length === 1) {
+    if (conv.stage === "design_review" && APPROVE.test(body.trim())) {
+      await askDeposit(m, conv, s, d);
+      return;
+    }
+    const now = quoteOrder(conv.order);
+    if (
+      conv.stage === "selling" && CONFIRM.test(body.trim()) && now.ok && conv.quotedKey === orderKey(conv.order) &&
+      !missingToClose(conv.order).length && (conv.ownerCleared || !isRush(conv.order, d.now()))
+    ) {
+      await closeOrder(m, conv, now.quote, s, d);
+      return;
+    }
   }
 
   // แก้แค่ลายหรือสีโดยราคาเท่าเดิม ไม่ต้องให้ลูกค้ายืนยันออเดอร์ซ้ำ
