@@ -22,7 +22,7 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     script: [] as (Partial<BotReply> | string | Error)[],
     sent: [] as string[], owner: [] as string[], pushed: [] as string[], quotes: 0, llmCalls: 0, bank: "ธนาคารทดสอบ 000" as string | null,
     convs, now: NOW, images: [] as { id: string; url: string; preview: string; messageId: string; conv: string | null; role: string; used: boolean }[],
-    ownerImages: 0, pushedTo: [] as string[], pushError: null as string | null, buttons: [] as string[], onLlm: null as null | (() => Promise<void>),
+    ownerImages: 0, pushedTo: [] as string[], pushError: null as string | null, buttons: [] as string[], onLlm: null as null | (() => Promise<void>), events: [] as string[], jobDown: false,
   };
   const get = (id: string) => convs.find((c) => c.id === id)!;
   const d: Deps = {
@@ -54,8 +54,8 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     },
     latestCustomerSeq: async (c) => Math.max(0, ...msgs.filter((m) => m.conv === c && m.role === "customer").map((m) => m.seq)),
     history: async (c) => msgs.filter((m) => m.conv === c).map((m) => ({ role: m.role === "customer" ? "user" as const : "assistant" as const, text: m.body })),
-    saveQuotation: async () => { w.quotes++; return { id: "q1", code: "QT700001" }; },
-    noteQuotation: async () => {}, bankInfo: async () => w.bank,
+    saveOrder: async () => { w.quotes++; return { id: "q1", code: "QT700001", job: w.jobDown ? null : { id: "j1", code: "SP700001" } }; },
+    trackJob: async (_q, e) => { w.events.push(e.type); return w.jobDown ? null : { id: "j1", code: "SP700001" }; }, bankInfo: async () => w.bank,
     push: async (c, t, im = []) => {
       if (w.pushError) return w.pushError;
       w.pushed.push(...t); w.pushedTo.push(`${c.ref}:${im.map((i) => i.id).join("+")}`); return null;
@@ -132,7 +132,7 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   assert.equal(w.quotes, 1);
   assert.equal(w.convs[0].stage, "designing");
   assert.doesNotMatch(w.sent.join(), /ธนาคารทดสอบ/); // ยังไม่ขอเงินก่อนอนุมัติแบบ
-  assert.match(w.owner.at(-1)!, /QT700001[\s\S]*quotations\/q1/);
+  assert.match(w.owner.at(-1)!, /SP700001[\s\S]*jobs\/j1/);
   assert.match(w.owner.at(-1)!, /ส่งรูปมาในแชทนี้/);
   // อนุมัติก่อนเห็นแบบไม่นับ และรูประหว่างออกแบบไม่ใช่สลิป
   w.script = [{ design_approved: true }];
@@ -163,6 +163,7 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   await say("รับเงิน 1", OWNER);
   assert.equal(w.convs[0].stage, "deposit_paid");
   assert.match(w.pushed[0], /ได้รับมัดจำ/);
+  assert.deepEqual(w.events, ["design_changes", "design_sent", "design_changes", "design_sent", "approved", "deposit"]);
   await say("รับเงิน 1", OWNER);
   assert.equal(w.pushed.length, 1);
 });
@@ -439,4 +440,29 @@ test("ไม่มีใครรอแบบ รูปจากเจ้าข�
   w.script = [{ reply: "รับรูปแล้ว" }];
   await say("", OWNER, "image");
   assert.equal(w.sent.at(-1), "รับรูปแล้ว");
+});
+
+test("ลูกค้าไม่ทำต่อ: ไม่สั่ง ยกเลิกงาน แต่ไม่แตะงานที่ส่งสลิปแล้ว", async () => {
+  const { w, say } = world();
+  await say("ไม่สั่ง 9", OWNER); assert.match(w.sent.at(-1)!, /ไม่พบ/);
+  w.script = [{ order: order(FULL) }];
+  await say("a"); await say("ไม่สั่ง 1", OWNER);
+  assert.match(w.sent.at(-1)!, /ยังไม่ได้สั่ง/);
+  await say("ยืนยัน"); await say("ไม่สั่ง 1", OWNER);
+  assert.deepEqual(w.events, ["dropped"]);
+  assert.equal(w.convs[0].stage, "selling"); assert.equal(w.convs[0].quotationId, null);
+  assert.equal(w.pushed.length, 0);
+  w.script = [{ order: order(FULL) }];
+  await say("เปลี่ยนใจ สั่งครับ"); await say("ยืนยัน"); await say("ส่งแบบ 1", OWNER); await say("อนุมัติแบบ"); await say("", "Ucust", "image");
+  w.events.length = 0;
+  await say("ไม่สั่ง 1", OWNER);
+  assert.deepEqual(w.events, []); assert.match(w.sent.at(-1)!, /เช็กเงินก่อน/);
+});
+
+test("เปิดงานใน SportShop ไม่สำเร็จ ลูกค้ายังได้คำตอบ และเจ้าของรู้ว่าต้องเปิดเอง", async () => {
+  const { w, say } = world();
+  w.jobDown = true; w.script = [{ order: order(FULL) }];
+  await say("a"); await say("ยืนยัน");
+  assert.match(w.sent.join("\n"), /รับออเดอร์แล้ว[\s\S]*QT700001/);
+  assert.match(w.owner.at(-1)!, /ไม่สำเร็จ[\s\S]*quotations\/q1/);
 });

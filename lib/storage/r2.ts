@@ -28,6 +28,11 @@ export function r2PublicUrl(path: string): string {
   return `${PUBLIC_URL}/${path.replace(/^\/+/, "")}`;
 }
 
+// แปลง URL สาธารณะกลับเป็น path (คืน null ถ้าไม่ใช่ไฟล์ของร้าน)
+export function r2PathFromUrl(url: string): string | null {
+  return PUBLIC_URL && url.startsWith(`${PUBLIC_URL}/`) ? url.slice(PUBLIC_URL.length + 1) : null;
+}
+
 // presigned PUT URL ให้ client อัปโหลดไฟล์เข้า R2 โดยตรง (รองรับไฟล์ใหญ่)
 export async function r2PresignPut(path: string, expiresSeconds = 600): Promise<string> {
   const url = new URL(`${ENDPOINT}/${BUCKET}/${path.replace(/^\/+/, "")}`);

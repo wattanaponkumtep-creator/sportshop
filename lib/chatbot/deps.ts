@@ -2,12 +2,14 @@ import "server-only";
 // เชื่อมบอทขายเข้ากับฐานข้อมูล LINE Facebook และ AI ที่ร้านตั้งไว้
 import { createServiceClient } from "@/lib/supabase/server";
 import { getLineImage, getLineProfile, pushLineMessage, type LineMessage } from "@/lib/line/client";
-import { isR2Configured, r2PublicUrl, r2PutObject } from "@/lib/storage/r2";
+import { isR2Configured, r2PathFromUrl, r2PublicUrl, r2PutObject } from "@/lib/storage/r2";
 import { generateText } from "@/lib/ai/generate";
 import type { ChatBotSettings, ChatConversation } from "@/lib/types/database";
 import { EMPTY_ORDER, type Conversation, type Deps, type Image, type Settings } from "./engine";
 import { orderSchema } from "./order";
 import { sendMessenger } from "./messenger";
+import { createJobs } from "./jobs";
+import { notifyApprovals } from "@/lib/approvals/store";
 
 /** ลูกค้าที่ทักมาภายในกี่วันก่อนเปิดบอท ถือว่าเจ้าของคุยอยู่ */
 const EXISTING_CHAT_DAYS = 14;
@@ -46,6 +48,7 @@ function must<T>(res: { data: T; error: { message: string } | null }): T {
 
 export function createDeps(): Deps {
   const db = createServiceClient();
+  const jobs = createJobs(db, r2PathFromUrl);
 
   let deadline: number | undefined;
   const deps: Deps = {
@@ -139,7 +142,7 @@ export function createDeps(): Deps {
       }
       return turns;
     },
-    async saveQuotation(c, q) {
+    async saveOrder(c, q) {
       const o = c.order;
       const values = {
         customer_name: o.team_name || o.contact_name || c.name || `ลูกค้าแชท #${c.ref}`,
@@ -161,11 +164,12 @@ export function createDeps(): Deps {
         ? db.from("quotations").update(values as never).eq("id", c.quotationId)
         : db.from("quotations").insert(values as never);
       const row = must(await query.select("id, quote_code").single()) as unknown as { id: string; quote_code: string };
-      return { id: row.id, code: row.quote_code };
+      return { id: row.id, code: row.quote_code, job: await jobs.open(row.id, row.quote_code, c, q) };
     },
-    async noteQuotation(id, note) {
-      const row = must(await db.from("quotations").select("note").eq("id", id).maybeSingle()) as { note: string | null } | null;
-      if (row) must(await db.from("quotations").update({ note: [row.note, note].filter(Boolean).join("\n") } as never).eq("id", id).select("id"));
+    async trackJob(id, e) {
+      const job = await jobs.track(id, e);
+      if (job && e.type === "deposit") await notifyApprovals(job.id); // มัดจำเข้าแล้ว ให้ฝ่ายประสานโรงงานตรวจต่อ
+      return job;
     },
     async bankInfo() {
       const row = must(await db.from("shop_info").select("bank_info").eq("id", 1).maybeSingle()) as { bank_info: string | null } | null;

@@ -26,6 +26,13 @@ export type Conversation = {
   designSince: string | null;
   designChasedAt: string | null;
 };
+export type JobRef = { id: string; code: string; note?: string };
+export type JobEvent =
+  | { type: "design_sent"; images: Image[] }
+  | { type: "design_changes"; note: string }
+  | { type: "approved"; total: number }
+  | { type: "deposit"; amount: number }
+  | { type: "dropped" };
 export type Image = { id: string; url: string; preview: string };
 export type QuickButton = { label: string; text: string };
 export type Settings = { mode: "off" | "test" | "on"; ownerLineIds: string[]; enabledAt: string | null };
@@ -55,9 +62,10 @@ export interface Deps {
   addMessage(convId: string, role: "customer" | "bot" | "owner", kind: string, body: string, externalId?: string): Promise<number | null>;
   latestCustomerSeq(convId: string): Promise<number>;
   history(convId: string): Promise<Turn[]>;
-  /** สร้างใบเสนอราคา หรือแก้ใบเดิมถ้าลูกค้าแก้ออเดอร์ */
-  saveQuotation(c: Conversation, q: Quote): Promise<{ id: string; code: string }>;
-  noteQuotation(id: string, note: string): Promise<void>;
+  /** สร้างใบเสนอราคาและเปิดงานใน SportShop ที่ขั้นออกแบบ หรือแก้ของเดิมถ้าลูกค้าแก้ออเดอร์ job เป็น null ถ้าเปิดงานไม่สำเร็จ */
+  saveOrder(c: Conversation, q: Quote): Promise<{ id: string; code: string; job: JobRef | null }>;
+  /** เดินงานใน SportShop ตามแชท คืน null ถ้าไม่มีงานผูกอยู่หรือบันทึกไม่สำเร็จ */
+  trackJob(quotationId: string, e: JobEvent): Promise<JobRef | null>;
   bankInfo(): Promise<string | null>;
   /** ส่งหาลูกค้าโดยไม่มี reply token คืนข้อความผิดพลาดถ้าส่งไม่ได้ */
   push(c: Conversation, texts: string[], images?: Image[]): Promise<string | null>;
@@ -259,6 +267,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     const changes = out.design_changes || (out.edit_order ? body.slice(0, 300) : "");
     if (changes) {
       if (await d.moveStage(conv.id, ["design_review"], "designing")) await d.save(conv.id, { designSince: d.now().toISOString(), designChasedAt: null });
+      if (conv.quotationId) await d.trackJob(conv.quotationId, { type: "design_changes", note: changes });
       await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${changes}\n${SEND_DESIGN}`, false, await d.takeCustomerImages(conv.id));
     }
   }
@@ -372,20 +381,29 @@ async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d:
   if (!(await d.moveStage(c.id, ["selling"], "designing"))) return;
   await d.save(c.id, { designSince: d.now().toISOString(), designChasedAt: null });
   const test = isOwner(s, m);
-  const quotation = test ? null : await d.saveQuotation(c, q);
+  const quotation = test ? null : await d.saveOrder(c, q);
+  const code = quotation?.job?.code ?? quotation?.code;
   if (quotation) await d.save(c.id, { quotationId: quotation.id });
   await send(m, c, d, [
-    `รับออเดอร์แล้วครับ ขอบคุณมากครับ${quotation ? `\nเลขที่ ${quotation.code}` : ""} ยอดรวม ${baht(q.total)} บาท`,
+    `รับออเดอร์แล้วครับ ขอบคุณมากครับ${code ? `\nเลขที่ ${code}` : ""} ยอดรวม ${baht(q.total)} บาท`,
     "ยังไม่ต้องโอนนะครับ เดี๋ยวทางร้านขึ้นแบบให้ดูก่อน แก้ได้จนพอใจเลย",
     "ระหว่างนี้ส่งโลโก้ รูปตัวอย่าง แล้วก็รายชื่อ เบอร์ ไซส์ มาได้เลยครับ",
   ]);
   await alertOwner(c, s, d, [
-    `${test ? "[ทดสอบ] " : ""}ลูกค้ายืนยันออเดอร์แล้ว รอคุณออกแบบ ${quotation?.code ?? ""}`,
+    `${test ? "[ทดสอบ] " : ""}ลูกค้ายืนยันออเดอร์แล้ว รอคุณออกแบบ ${code ?? ""}`,
     orderSummary(c.order),
     c.pending.length ? `ยังรอคุณตอบลูกค้าเรื่อง\n${openList(c)}` : null,
-    quotation && `${d.siteUrl}/quotations/${quotation.id}`,
+    quotation && (quotation.job ? `เปิดงานใน SportShop แล้ว ${d.siteUrl}/jobs/${quotation.job.id}`
+      : `เปิดงานใน SportShop ไม่สำเร็จ กดเปิดงานเองที่ ${d.siteUrl}/quotations/${quotation.id}`),
     SEND_DESIGN,
   ].filter(Boolean).join("\n"), false, await d.takeCustomerImages(c.id));
+}
+
+/** บอกเจ้าของว่างานใน SportShop เดินตามแล้วหรือต้องแก้เอง */
+function jobLine(c: Conversation, job: JobRef | null, d: Deps): string {
+  if (!c.quotationId) return "";
+  if (!job) return `\nอัปเดตงานใน SportShop ไม่สำเร็จ เช็กที่ ${d.siteUrl}/quotations/${c.quotationId}`;
+  return `\n${job.note ? `${job.note}\n` : ""}งาน ${job.code}: ${d.siteUrl}/jobs/${job.id}`;
 }
 
 /** ลูกค้าอนุมัติแบบแล้ว ส่งยอดมัดจำกับบัญชีร้าน */
@@ -398,12 +416,12 @@ async function askDeposit(m: Inbound, c: Conversation, s: Settings, d: Deps) {
     return;
   }
   if (!(await d.moveStage(c.id, ["design_review"], "awaiting_deposit"))) return;
-  if (c.quotationId) await d.noteQuotation(c.quotationId, "ลูกค้าอนุมัติแบบแล้วในแชท");
+  const job = c.quotationId ? await d.trackJob(c.quotationId, { type: "approved", total: q.quote.total }) : null;
   await send(m, c, d, [
     `ขอบคุณครับ งั้นใช้แบบนี้เลยนะครับ\nมัดจำ ${baht(q.quote.deposit)} บาท จากยอด ${baht(q.quote.total)} บาท โอนได้ที่\n${bank}`,
     "โอนแล้วส่งสลิปมาได้เลยครับ เช็กยอดเสร็จแล้วเริ่มผลิตให้เลย",
   ]);
-  await alertOwner(c, s, d, `ลูกค้าอนุมัติแบบแล้ว บอทส่งบัญชีและขอมัดจำ ${baht(q.quote.deposit)} บาทให้แล้ว`);
+  await alertOwner(c, s, d, `ลูกค้าอนุมัติแบบแล้ว บอทส่งบัญชีและขอมัดจำ ${baht(q.quote.deposit)} บาทให้แล้ว${jobLine(c, job, d)}`);
 }
 
 async function takeover(m: Inbound, c: Conversation, s: Settings, d: Deps, reason: string, reply: string) {
@@ -440,6 +458,7 @@ const HELP = [
   "ส่งรูปแบบมาในแชทนี้ แล้วแตะเลือกลูกค้า หรือพิมพ์ ส่งแบบ 12 = ส่งแบบให้ลูกค้า #12 และขอคำอนุมัติ",
   "รับเงิน 12 = มัดจำของลูกค้า #12 เข้าแล้ว",
   "ตอบ 12 ข้อความ = ตอบเรื่องที่บอทปรึกษา บอทส่งให้ลูกค้า #12 แล้วคุยต่อ",
+  "ไม่สั่ง 12 = ลูกค้า #12 ไม่ทำต่อ ยกเลิกงานใน SportShop",
   "หยุด 12 = คุณคุยเอง   ต่อ 12 = อนุญาตเรื่องที่ค้าง ให้บอทคุยต่อ",
   "เริ่มใหม่ = ล้างแชททดสอบของคุณ",
 ].join("\n");
@@ -469,7 +488,7 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     return say(n ? `ทิ้ง ${n} รูปแล้ว ไม่ได้ส่งให้ใคร` : "ไม่มีรูปที่รอส่ง");
   }
 
-  const cmd = text.match(/^(ส่งแบบ|รับเงิน|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
+  const cmd = text.match(/^(ส่งแบบ|รับเงิน|ไม่สั่ง|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
   if (!cmd) return false;
   const [, action, ref, rest] = cmd;
   const c = await d.byRef(Number(ref));
@@ -521,6 +540,14 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
         : left.length ? `ยังรอคุณตัดสิน: ${left.map((p) => p.q).join(", ")}\nถ้ารับได้ พิมพ์ ต่อ ${ref}` : null,
     ].filter(Boolean).join("\n"));
   }
+  if (action === "ไม่สั่ง") {
+    const open = c.stage === "selling" ? !!c.quotationId : await d.moveStage(c.id, ["designing", "design_review", "awaiting_deposit"], "selling");
+    if (!open) return say(c.stage === "selling" ? `${who(c)} ยังไม่ได้สั่ง ไม่มีงานให้ยกเลิก` : `${who(c)} ส่งสลิปหรือมัดจำแล้ว เช็กเงินก่อน แล้วยกเลิกงานในเว็บ SportShop เองครับ`);
+    const job = c.quotationId ? await d.trackJob(c.quotationId, { type: "dropped" }) : null;
+    await d.save(c.id, { order: EMPTY_ORDER, quotedKey: null, quotationId: null, pending: [], ownerCleared: false, designSince: null, designChasedAt: null });
+    await d.addMessage(c.id, "bot", "text", "[ปิดออเดอร์ก่อนหน้านี้แล้ว ลูกค้าไม่ทำต่อ ข้อมูลออเดอร์เดิมใช้ไม่ได้แล้ว]");
+    return say(`ปิดเคส ${who(c)} แล้ว ไม่ได้ส่งข้อความหาลูกค้า${c.quotationId ? job ? `${job.note ? `\n${job.note}` : `\nยกเลิกงาน ${job.code} ใน SportShop แล้ว`}` : "\nแต่ยกเลิกงานใน SportShop ไม่สำเร็จ ยกเลิกในเว็บเองครับ" : ""}`);
+  }
   if (action === "ส่งแบบ") {
     if (!(await d.moveStage(c.id, ["designing", "design_review"], "design_review"))) {
       if (c.stage !== "selling") return say(`${who(c)} อนุมัติแบบไปแล้ว ไม่ต้องส่งแบบซ้ำ`);
@@ -535,21 +562,22 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
       return say(`ส่งแบบถึงลูกค้าไม่สำเร็จ ลองพิมพ์ ส่งแบบ ${ref} อีกครั้ง: ${error}`);
     }
     await d.addMessage(c.id, "bot", "text", `${images.length ? `[ส่งรูปแบบ ${images.length} รูป]\n` : ""}${ask}`);
+    const job = c.quotationId ? await d.trackJob(c.quotationId, { type: "design_sent", images }) : null;
     return say(images.length
-      ? `ส่งแบบ ${images.length} รูปให้ ${who(c)} แล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง`
+      ? `ส่งแบบ ${images.length} รูปให้ ${who(c)} แล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง${jobLine(c, job, d)}`
       : `แจ้ง ${who(c)} ให้ตรวจแบบที่คุณส่งในแชทร้านแล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง\nถ้ายังไม่ได้ส่งรูป ส่งมาในแชทนี้ได้เลย`);
   }
   // รับเงิน
   if (!(await d.moveStage(c.id, ["awaiting_deposit", "slip_sent"], "deposit_paid"))) {
     return say(`${who(c)} ไม่ได้อยู่ขั้นรอมัดจำ หรือยืนยันไปแล้ว`);
   }
-  if (c.quotationId) await d.noteQuotation(c.quotationId, "ได้รับมัดจำแล้ว (เจ้าของยืนยันทาง LINE)");
+  const paid = quoteOrder(c.order);
+  const job = c.quotationId && paid.ok ? await d.trackJob(c.quotationId, { type: "deposit", amount: paid.quote.deposit }) : null;
   const thanks = "ได้รับมัดจำแล้วครับ ขอบคุณมากครับ ถ้ายังไม่ได้ส่งรายชื่อ เบอร์ ไซส์ ส่งมาได้เลยนะครับ เดี๋ยวเช็กให้ครบก่อนผลิต";
   const error = await d.push(c, [thanks]);
   if (!error) await d.addMessage(c.id, "bot", "text", thanks);
   return say([
-    `บันทึกมัดจำ ${who(c)} แล้ว${error ? ` แต่ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}` : " และแจ้งลูกค้าแล้ว"}`,
-    c.quotationId && `กดแปลงเป็นงานได้ที่ ${d.siteUrl}/quotations/${c.quotationId}`,
+    `บันทึกมัดจำ ${who(c)} แล้ว${error ? ` แต่ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}` : " และแจ้งลูกค้าแล้ว"}${jobLine(c, job, d)}`,
     c.order.design_brief && `บรีฟแบบ: ${c.order.design_brief}`,
   ].filter(Boolean).join("\n"));
 }
