@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { announceReady, isApprovalText, meeting, ownerCommand, type JobFacts, type Message, type Mode, type Expense, type Row, type Store, type Task } from "../lib/approvals/core";
-import { handleOwner, isOwnerText, parseExpense, postWarnings } from "../lib/approvals/departments";
+import { announceReady, isApprovalText, meeting, ownerCommand, type JobFacts, type Message, type Mode, type Expense, type Reach, type Row, type Store, type Task } from "../lib/approvals/core";
+import { handleOwner, isOwnerText, parseExpense, postWarnings, type Sent } from "../lib/approvals/departments";
+import { broadcastLine, getLineReach } from "../lib/line/broadcast";
 
 const job = (p: Partial<JobFacts> = {}): JobFacts => ({
   id: "j1", code: "SP700001", label: "PSS-300", customer: "ทีมทดสอบ", status: "sent_to_factory",
@@ -20,6 +21,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
   const expenses = new Map<string, Expense>();
   const prompts: string[] = [];
   let draft = "เสื้อทีมสวยๆ ทักแชทได้เลย";
+  const line_ = { reach: { audience: 72, left: 300 } as Reach | null, result: "sent" as Sent, sent: [] as string[] };
   const w = { mode, jobs, timeline: [] as string[], out: [] as Message[], pushed: [] as Message[], get rows() { return rows; } };
   const s: Store = {
     mode: async () => w.mode,
@@ -39,6 +41,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
       tasks.push(x); return { ...x };
     },
     saveTask: async (id, p) => { const x = tasks.find((y) => y.id === id); if (!x || x.status !== "pending") return false; Object.assign(x, p); return true; },
+    reopenTask: async (id) => { const x = tasks.find((y) => y.id === id); if (x) x.status = "pending"; },
     recordExpense: async (id, e) => { expenses.set(id, e); return "ok"; },
     findJobs: async (c) => w.jobs.filter((j) => (c.startsWith("SP") ? j.code : j.label) === c),
     monthMoney: async () => ({ income: 5000, spent: [{ category: "shipping", amount: 120 }] }),
@@ -51,13 +54,14 @@ function world(mode: Mode, jobs: JobFacts[]) {
     w.out = [];
     return handleOwner(t, id, s, {
       reply: async (m) => { w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {},
+      reach: async () => line_.reach, broadcast: async (t2, key) => { line_.sent.push(`${key}:${t2}`); return line_.result; },
       write: async (_sys, prompt) => { prompts.push(prompt); if (!draft) throw new Error("ai down"); return draft; },
     });
   };
   const announce = () => announceReady(s, "j1", async (m) => { w.pushed.push(...m); return true; });
   const txt = () => w.out.map((m) => (m.type === "text" ? m.text : JSON.stringify(m.contents))).join("\n---\n");
   const button = (label = "อนุมัติ") => txt().match(new RegExp(`"label":"${label.replace(/[()]/g, "\\$&")}","type":"message","text":"([^"]+)"`))?.[1] ?? assert.fail(`ไม่มีปุ่ม ${label}`);
-  return { w, s, line, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
+  return { w, s, line, oa: line_, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
 }
 
 test("จับเฉพาะคำสั่งที่มีเลข ไม่แย่งข้อความของบอทขาย", () => {
@@ -201,10 +205,67 @@ test("การตลาด: ร่าง แก้ตามสั่ง อน�
   setDraft("ร่างใหม่ ตัวละ 99 บาท");
   await line("แก้ 5 สั้นลง"); assert.match(prompts[1], /เสื้อทีมสวยๆ[\s\S]*สั่งแก้: สั้นลง/); assert.match(txt(), /ตรวจราคา 99 บาท/);
   await line("ประชุมทีม"); assert.match(txt(), /รอคุณอนุมัติ 1 เรื่อง[\s\S]*ขออนุมัติโพสต์/);
-  await line("อนุมัติ 5"); assert.match(txt(), /ระบบไม่โพสต์ให้เอง\n---\nร่างใหม่/);
+  await line("อนุมัติ 5"); assert.match(txt(), /ระบบไม่โพสต์ให้เอง[^\n]*ส่งข่าว[^\n]*\n---\nร่างใหม่/);
   setDraft(""); await line("คิดโพสต์ อีกอัน"); assert.match(txt(), /ไม่สำเร็จ/);
   assert.deepEqual(postWarnings("ตัวละ 180 บาท แขนยาวเพิ่ม 50 บาท"), []);
   assert.equal(postWarnings("ลด 20% วันนี้").length, 1);
+});
+
+test("ส่งข่าว: เห็นข้อความและจำนวนคนก่อน ส่งครั้งเดียว และการ์ดเก่าส่งไม่ได้", async () => {
+  const { line, oa, prompts, txt, button, setDraft } = world("on", []);
+  await line("ส่งข่าว"); assert.match(txt(), /บอกเรื่องที่จะส่ง/);
+  await line("ส่งข่าว เปิดรับงานกีฬาสี");
+  assert.match(txt(), /^เสื้อทีมสวยๆ[\s\S]*ราว 72 คน[\s\S]*เหลือ 300 ข้อความ ส่งแล้วเหลือราว 228/);
+  const old = button("ส่งให้ลูกค้า");
+  setDraft("ข่าวใหม่"); await line("แก้ 5 ลด 10% ถึงสิ้นเดือน"); assert.match(prompts[1], /สั่งแก้: ลด 10%/);
+  const now = button("ส่งให้ลูกค้า"); assert.notEqual(now, old);
+  for (const t of [old, "อนุมัติ 5"]) { await line(t); assert.match(txt(), /ยังไม่ได้ส่ง[\s\S]*ข่าวใหม่/); }
+  await line("ประชุมทีม"); assert.match(txt(), /มีข่าวรอส่ง 1 เรื่อง/);
+  await line("ฝ่ายการตลาด"); assert.match(txt(), /ขออนุมัติส่งข่าว/);
+  assert.deepEqual(oa.sent, []);
+  await line(now); assert.deepEqual(oa.sent, ["t5:ข่าวใหม่"]); assert.match(txt(), /72 คนแล้ว/);
+  await line(now); assert.equal(oa.sent.length, 1); assert.match(txt(), /ไปแล้ว/);
+});
+
+test("ส่งข่าว: ไม่ส่งเมื่อโควตาไม่พอ ดูจำนวนไม่ได้ ยกเลิก หรือทดลอง และบอกตามจริงเมื่อ LINE ล้ม", async () => {
+  const { w, line, oa, txt, button } = world("on", []);
+  await line("ส่งข่าว ก"); const go = button("ส่งให้ลูกค้า");
+  oa.reach = { audience: 72, left: 121 }; await line(go); assert.match(txt(), /โควตาไม่พอ/);
+  oa.reach = null; await line(go); assert.match(txt(), /ดูจำนวนเพื่อน/);
+  oa.reach = { audience: 90, left: 300 }; await line(go); assert.match(txt(), /ยังไม่ได้ส่ง[\s\S]*ราว 90 คน/);
+  assert.equal(oa.sent.length, 0);
+  oa.result = "failed"; await line(go); assert.match(txt(), /ยังไม่ได้ส่งให้ใคร/);
+  oa.result = "unknown"; await line(go); assert.match(txt(), /ไม่แน่ใจ/);
+  await line(go); assert.equal(oa.sent.length, 2);
+  await line("ส่งข่าว ข"); const b = button("ส่งให้ลูกค้า"); await line(button("ไม่ส่งแล้ว")); await line(b); assert.equal(oa.sent.length, 2);
+  w.mode = "test"; await line("ส่งข่าว ค"); await line(button("ส่งให้ลูกค้า"));
+  assert.match(txt(), /\[ทดลอง\][\s\S]*ไม่ได้ส่งให้ใคร/); assert.equal(oa.sent.length, 2);
+  w.mode = "off"; await line("ส่งข่าว ง"); assert.match(txt(), /ปิดอยู่/);
+});
+
+test("LINE: นับเพื่อนและโควตา และส่งซ้ำด้วย key เดิมเท่านั้น", async () => {
+  const [realFetch, realError, token] = [globalThis.fetch, console.error, process.env.LINE_CHANNEL_ACCESS_TOKEN];
+  const calls: { url: string; key: string | null }[] = [];
+  let replies: number[] = []; let ready = 2; let n = 0;
+  console.error = () => {}; process.env.LINE_CHANNEL_ACCESS_TOKEN = "fake";
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, key: new Headers(init?.headers).get("X-Line-Retry-Key") });
+    if (url.endsWith("/broadcast")) { const c = replies.shift()!; if (!c) throw new Error("timeout"); return new Response("{}", { status: c }); }
+    if (url.endsWith("/quota")) return Response.json({ type: "limited", value: 300 });
+    if (url.endsWith("/consumption")) return Response.json({ totalUsage: 40 });
+    return Response.json(++n >= ready ? { status: "ready", followers: 80, blocks: 8 } : { status: "unready" });
+  }) as typeof fetch;
+  try {
+    assert.deepEqual(await getLineReach(), { audience: 72, left: 260 });
+    n = 0; ready = 9; assert.equal(await getLineReach(), null);
+    for (const [codes, want] of [[[200], "sent"], [[400], "failed"], [[429], "failed"], [[500, 409], "sent"], [[0, 200], "sent"], [[0, 0], "unknown"], [[0, 400], "unknown"]] as [number[], Sent][]) {
+      replies = [...codes]; calls.length = 0;
+      assert.equal(await broadcastLine("x", "k1"), want); assert.equal(calls.length, codes.length); assert.ok(calls.every((c) => c.key === "k1"));
+    }
+  } finally {
+    globalThis.fetch = realFetch; console.error = realError;
+    if (token === undefined) delete process.env.LINE_CHANNEL_ACCESS_TOKEN; else process.env.LINE_CHANNEL_ACCESS_TOKEN = token;
+  }
 });
 
 test("บัญชี: ตรวจก่อนปิดงาน และทุกฝ่ายเรียกดูได้", async () => {
@@ -228,10 +289,12 @@ test("migration 0046 รันซ้ำได้ และใช้เลขช�
   const db = new PGlite();
   await db.exec(`create role authenticated; create function public.is_staff() returns boolean language sql as 'select true';
     create table public.quotations (id uuid primary key); create table public.jobs (id uuid primary key default gen_random_uuid());`);
-  for (const f of ["0043_sales_chatbot", "0045_approvals", "0046_line_departments", "0046_line_departments"]) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, "utf8"));
+  for (const f of ["0043_sales_chatbot", "0045_approvals", "0046_line_departments", "0046_line_departments", "0048_line_news", "0048_line_news"]) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, "utf8"));
   await db.exec(`insert into public.jobs default values; insert into public.job_approvals (job_id, gate) select id, 'accounting' from public.jobs;
     insert into public.owner_tasks (kind, payload) values ('expense', '{}');`);
-  assert.deepEqual((await db.query("select (select ref from public.job_approvals) a, (select ref from public.owner_tasks) b")).rows, [{ a: 1, b: 2 }]);
+  await db.exec("insert into public.owner_tasks (kind, payload) values ('news', '{}')");
+  await assert.rejects(db.exec("insert into public.owner_tasks (kind, payload) values ('x', '{}')"));
+  assert.deepEqual((await db.query("select (select ref from public.job_approvals) a, (select min(ref) from public.owner_tasks) b")).rows, [{ a: 1, b: 2 }]);
 });
 
 test("migration 0045 รันซ้ำได้ เริ่มที่ปิด และไม่แก้โหมดบอทขาย", async () => {

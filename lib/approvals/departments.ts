@@ -3,12 +3,16 @@
 import { COLLAR_GROUPS, FABRICS, LOGO_3D, LONG_SLEEVE, MIN_QTY, PANTS, SHOP_PHONE, SOCKS, WOVEN_COLLAR, WOVEN_CUFF } from "@/lib/chatbot/catalog";
 import { EXPENSE_CATEGORY_LABEL } from "@/lib/constants";
 import {
-  baht, bangkokDate, cards, isApprovalText, jobName, markShown, names, ownerCommand, remaining, sync, text,
-  type Expense, type Gate, type Message, type Store,
+  baht, bangkokDate, cards, isApprovalText, jobName, markShown, names, newsKey, ownerCommand, remaining, sync, text,
+  type Expense, type Gate, type Message, type Reach, type Store,
 } from "./core";
 
 type Dept = "sales" | "factory" | "shipping" | "accounting" | "marketing";
 export type Writer = (system: string, prompt: string) => Promise<string>;
+/** unknown = ไม่รู้ว่าถึงหรือไม่ ห้ามส่งซ้ำเอง */
+export type Sent = "sent" | "failed" | "unknown";
+/** กันโควตาไว้ให้บอทแจ้งเจ้าของและส่งแบบให้ลูกค้า ซึ่งใช้โควตาเดียวกัน */
+export const QUOTA_RESERVE = 50;
 
 const DEPT: Record<string, Dept> = {
   ขาย: "sales", ประสานโรงงาน: "factory", ประสานงาน: "factory", โรงงาน: "factory",
@@ -19,13 +23,15 @@ function parse(raw: string) {
   const t = raw.trim();
   const post = t.match(/^(?:คิดโพสต์|ฝ่ายการตลาด)\s+([\s\S]+)$/);
   if (post) return { kind: "post" as const, topic: post[1].trim().slice(0, 1000) };
+  const news = t.match(/^ส่งข่าว(?:\s+([\s\S]+))?$/);
+  if (news) return { kind: "news" as const, topic: (news[1] ?? "").trim().slice(0, 1000) };
   const dept = t.match(/^ฝ่าย(ขาย|ประสานโรงงาน|ประสานงาน|โรงงาน|จัดส่ง|บัญชี|การตลาด)(?:\s[\s\S]*)?$/);
   if (dept) return { kind: "dept" as const, dept: DEPT[dept[1]], asked: /\s/.test(t) };
   if (t === "คิดโพสต์") return { kind: "dept" as const, dept: "marketing" as const, asked: false };
   // ต้องมีตัวเลข เพื่อไม่แย่งประโยคทั่วไป เช่น "จ่ายแล้วครับ"
   if (/^จ่าย.*\d/.test(t) && !t.includes("\n")) return { kind: "expense" as const, body: t.slice("จ่าย".length).trim() };
-  const act = t.match(/^(อนุมัติ|แก้|ยกเลิก)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
-  if (act && !(act[1] !== "แก้" && act[3])) return { kind: "act" as const, action: act[1], ref: Number(act[2]), rest: act[3]?.trim() };
+  const act = t.match(/^(อนุมัติ|แก้|ยกเลิก)\s*#?(\d+)(?:-([0-9a-f]{6}))?(?:\s+([\s\S]+))?$/);
+  if (act && !(act[1] !== "แก้" && act[4])) return { kind: "act" as const, action: act[1], ref: Number(act[2]), key: act[3], rest: act[4]?.trim() };
   return null;
 }
 export const isOwnerText = (raw: string) => parse(raw) !== null || isApprovalText(raw);
@@ -75,6 +81,26 @@ const POST_RULES = [
   `ราคาต่อตัว: ${PRICES.map((p) => `${p.names.join(" ")} ${p.price} บาท`).join(" / ")}`,
 ].join("\n");
 
+const NEWS_RULES = [
+  "คุณคือฝ่ายการตลาดของร้าน PUA SPORT สัตหีบ รับทำเสื้อกีฬาพิมพ์ลาย เขียนข้อความ LINE ภาษาไทยถึงลูกค้าที่เป็นเพื่อนกับร้าน ตามเรื่องที่เจ้าของร้านบอก",
+  "รูปแบบ: ไม่เกิน 6 บรรทัดสั้นๆ สุภาพ เป็นกันเอง บอกเรื่องสำคัญในบรรทัดแรก จบด้วยชวนพิมพ์ตอบในแชทนี้ ไม่ใส่แฮชแท็ก",
+  "ตอบเฉพาะข้อความที่ส่งได้เลย ห้ามมีคำอธิบาย ห้ามใช้ Markdown",
+  "โปรโมชั่น ส่วนลด ของแถม และวันหมดเขต ใส่ได้เฉพาะที่เจ้าของบอกไว้ในเรื่อง ใช้ตัวเลขและเงื่อนไขตามนั้นทุกคำ ห้ามแต่งเพิ่ม",
+  "ห้ามแต่งรีวิว ระยะเวลาผลิต หรือข้อมูลที่ไม่มีในนี้ ห้ามเอ่ยชื่อลูกค้า สโมสร หรือแบรนด์กีฬา ห้ามพูดเหมือนรู้ว่าผู้รับเคยสั่งอะไร เพราะทุกคนได้ข้อความเดียวกัน",
+  "ถ้าเรื่องไม่ได้พูดถึงราคา ไม่ต้องใส่ราคา ถ้าใส่ให้ใช้ราคาที่เจ้าของบอกหรือราคาด้านล่าง และเขียนว่าไม่รวมค่าส่ง",
+  ...POST_RULES.split("\n").slice(-2),
+].join("\n");
+
+/** เหตุผลที่ยังส่งไม่ได้ null = ส่งได้ */
+function cannotSend(r: Reach | null): string | null {
+  if (!r) return "ตอนนี้ดูจำนวนเพื่อนหรือโควตาจาก LINE ไม่ได้ จึงยังไม่ส่ง ลองกดใหม่ภายหลัง";
+  if (r.audience < 1) return "LINE แจ้งว่ายังไม่มีเพื่อนที่รับข้อความได้ จึงยังไม่ส่ง";
+  if (r.left !== null && r.left - r.audience < QUOTA_RESERVE) {
+    return `โควตาไม่พอ เดือนนี้เหลือ ${baht(r.left)} ข้อความ ส่งครั้งนี้ใช้ราว ${baht(r.audience)} และต้องกันไว้ ${QUOTA_RESERVE} ให้บอทแจ้งงานคุณ จึงยังไม่ส่ง รอโควตาใหม่เดือนหน้าได้`;
+  }
+  return null;
+}
+
 export function postWarnings(post: string): string[] {
   const out: string[] = [];
   const odd = [...post.matchAll(/(\d[\d,]*)\s*(?:บาท|฿|\.-)|฿\s*(\d[\d,]*)/g)].map((m) => m[1] ?? m[2]).filter((n) => !ALLOWED.has(Number(n.replace(/,/g, ""))));
@@ -98,13 +124,14 @@ async function report(dept: Dept, s: Store, test: boolean): Promise<{ messages: 
   }
   const briefs = await s.briefs();
   if (dept === "marketing") {
-    const posts = tasks.filter((t) => t.kind === "post");
+    const posts = tasks.filter((t) => t.kind !== "expense");
     const done = briefs.filter((b) => ["shipped", "completed"].includes(b.status));
     return { shown: none, messages: [
       text([
-        `${tag}ฝ่ายการตลาด`, posts.length ? `มีโพสต์รอตรวจ ${posts.length} โพสต์` : "ไม่มีโพสต์รอตรวจ",
+        `${tag}ฝ่ายการตลาด`, posts.length ? `มีโพสต์หรือข่าวรอตรวจ ${posts.length} เรื่อง` : "ไม่มีโพสต์หรือข่าวรอตรวจ",
         done.length ? `งานที่ส่งแล้ว ใช้ถ่ายรูปลงเพจได้ (ขอลูกค้าก่อน): ${names(done)}` : null,
         "", "สั่งร่างโพสต์ เช่น คิดโพสต์ เสื้อทีมฟุตบอลคอวี สั่ง 5 ตัวขึ้นไป",
+        "ส่งข่าวให้ลูกค้าเก่าใน LINE เช่น ส่งข่าว เปิดรับงานกีฬาสีแล้ว",
       ].filter((l) => l !== null).join("\n")),
       ...(posts.length ? [cards([], test, s.siteUrl, posts)] : []),
     ] };
@@ -150,14 +177,15 @@ async function report(dept: Dept, s: Store, test: boolean): Promise<{ messages: 
 /** รับข้อความจากเจ้าของ คืน false ถ้าไม่ใช่คำสั่งของระบบนี้ ให้บอทขายทำงานต่อ */
 export async function handleOwner(
   raw: string, sourceId: string, s: Store,
-  io: { reply: (m: Message[]) => Promise<void>; typing: () => Promise<unknown>; write: Writer; jobChanged: (jobId: string) => Promise<void> },
+  io: { reply: (m: Message[]) => Promise<void>; typing: () => Promise<unknown>; write: Writer; jobChanged: (jobId: string) => Promise<void>;
+    reach: () => Promise<Reach | null>; broadcast: (text: string, key: string) => Promise<Sent> },
 ): Promise<boolean> {
   const p = parse(raw);
   const say = async (...ms: string[]) => { await io.reply(ms.map(text)); return true; };
   if (!p) return ownerCommand(raw, s, io.reply);
   const mode = await s.mode();
   if (mode === "off") {
-    if (p.kind === "dept" || p.kind === "post") return say("ระบบอนุมัติปิดอยู่ พิมพ์ ระบบอนุมัติ ทดสอบ เพื่อลองก่อน");
+    if (p.kind === "dept" || p.kind === "post" || p.kind === "news") return say("ระบบอนุมัติปิดอยู่ พิมพ์ ระบบอนุมัติ ทดสอบ เพื่อลองก่อน");
     return p.kind === "act" ? ownerCommand(raw, s, io.reply) : false;
   }
   const test = mode === "test";
@@ -170,21 +198,30 @@ export async function handleOwner(
     return true;
   }
 
-  const draft = async (prompt: string) => {
+  const draft = async (prompt: string, rules = POST_RULES) => {
     await io.typing();
-    const post = (await io.write(POST_RULES, prompt)).trim().slice(0, 3000);
+    const post = (await io.write(rules, prompt)).trim().slice(0, 3000);
     if (!post) throw new Error("empty draft");
     return { text: post, warnings: postWarnings(post) };
   };
   const failed = (e: unknown) => {
     console.error("[approvals] draft", e instanceof Error ? e.message : e);
-    return say("ฝ่ายการตลาดร่างโพสต์ไม่สำเร็จ ลองส่งใหม่อีกครั้ง");
+    return say("ฝ่ายการตลาดร่างข้อความไม่สำเร็จ ลองส่งใหม่อีกครั้ง");
   };
 
   if (p.kind === "post") {
     let d;
     try { d = await draft(`โจทย์: ${p.topic}`); } catch (e) { return failed(e); }
     const t = await s.addTask({ kind: "post", payload: { topic: p.topic, ...d } }, test, sourceId);
+    if (t) await io.reply([text(d.text), cards([], test, s.siteUrl, [t])]);
+    return true;
+  }
+
+  if (p.kind === "news") {
+    if (!p.topic) return say("บอกเรื่องที่จะส่งด้วย เช่น ส่งข่าว เปิดรับงานกีฬาสีแล้ว ถ้ามีโปรโมชั่น ใส่เงื่อนไขและวันหมดเขตให้ครบ");
+    let d, reach;
+    try { [d, reach] = await Promise.all([draft(`เรื่อง: ${p.topic}`, NEWS_RULES), io.reach()]); } catch (e) { return failed(e); }
+    const t = await s.addTask({ kind: "news", payload: { topic: p.topic, ...d, reach } }, test, sourceId);
     if (t) await io.reply([text(d.text), cards([], test, s.siteUrl, [t])]);
     return true;
   }
@@ -214,11 +251,47 @@ export async function handleOwner(
   const t = await s.task(p.ref, test);
   if (!t) return p.action === "ยกเลิก" ? false : ownerCommand(raw, s, io.reply);
   if (t.status !== "pending") return say(`งานอนุมัติ ${t.ref} ${t.status === "approved" ? "อนุมัติ" : "ยกเลิก"}ไปแล้ว`);
-  const what = t.kind === "expense" ? `รายจ่าย ${t.payload.note} ${baht(t.payload.amount)} บาท` : "โพสต์";
+  const what = t.kind === "expense" ? `รายจ่าย ${t.payload.note} ${baht(t.payload.amount)} บาท` : t.kind === "news" ? "ข่าว" : "โพสต์";
 
   if (p.action === "ยกเลิก" || (p.action === "แก้" && t.kind === "expense")) {
     await s.saveTask(t.id, { status: "cancelled" });
-    return say(`${tag}ยกเลิก${what}แล้ว${t.kind === "expense" ? " ไม่ได้บันทึกอะไร ถ้าจะแก้ พิมพ์ จ่าย ใหม่ทั้งรายการ" : ""}`);
+    return say(`${tag}ยกเลิก${what}แล้ว${t.kind === "expense" ? " ไม่ได้บันทึกอะไร ถ้าจะแก้ พิมพ์ จ่าย ใหม่ทั้งรายการ" : t.kind === "news" ? " ไม่ได้ส่งให้ใคร" : ""}`);
+  }
+  if (t.kind === "news") {
+    const show = async (payload: typeof t.payload, ...first: string[]) => {
+      if (!(await s.saveTask(t.id, { payload }))) return say(`งานอนุมัติ ${t.ref} เพิ่งเปลี่ยนสถานะ ไม่ได้แก้`);
+      await io.reply([...first.map(text), text(payload.text), cards([], test, s.siteUrl, [{ ...t, payload }])]);
+      return true;
+    };
+    if (p.action === "แก้") {
+      if (!p.rest) return say(`บอกด้วยว่าให้แก้อะไร เช่น แก้ ${t.ref} ขอสั้นลง`);
+      let d, reach;
+      try {
+        [d, reach] = await Promise.all([
+          draft(`เรื่อง: ${t.payload.topic}\n\nร่างเดิม:\n${t.payload.text}\n\nเจ้าของสั่งแก้: ${p.rest.slice(0, 500)}`, NEWS_RULES), io.reach(),
+        ]);
+      } catch (e) { return failed(e); }
+      // คำสั่งแก้อาจเพิ่มเงื่อนไขโปรโมชั่น เก็บไว้ในเรื่องเพื่อไม่ให้หายในการแก้ครั้งถัดไป
+      return show({ topic: `${t.payload.topic}\n${p.rest}`.slice(0, 2000), ...d, reach });
+    }
+    const reach = await io.reach();
+    const no = cannotSend(reach);
+    if (no) return say(tag + no);
+    // ส่งแล้วเรียกคืนไม่ได้ จึงต้องกดจากการ์ดที่ตรงกับข้อความและจำนวนคนล่าสุด
+    if (p.key !== newsKey(t.payload) || !t.payload.reach || Math.abs(reach!.audience - t.payload.reach.audience) > 10) {
+      return show({ ...t.payload, reach }, "ยังไม่ได้ส่ง ตรวจข้อความและจำนวนคนล่าสุด แล้วกด ส่งให้ลูกค้า บนการ์ดนี้");
+    }
+    // จองก่อนส่ง กดซ้ำหรือ LINE ส่งคำสั่งซ้ำจึงไม่ออกสองรอบ
+    if (!(await s.saveTask(t.id, { status: "approved" }))) return say(`งานอนุมัติ ${t.ref} เพิ่งเปลี่ยนสถานะ ไม่ได้ส่งซ้ำ`);
+    const count = baht(reach!.audience);
+    if (test) return say(`${tag}ถ้าเปิดใช้จริงจะส่งข่าวให้เพื่อนใน LINE ราว ${count} คน ตอนนี้ไม่ได้ส่งให้ใคร`);
+    const sent = await io.broadcast(t.payload.text, t.id);
+    if (sent === "failed") {
+      await s.reopenTask(t.id);
+      return say("LINE ไม่รับข้อความนี้ จึงยังไม่ได้ส่งให้ใคร กดส่งใหม่บนการ์ดเดิมได้");
+    }
+    if (sent === "unknown") return say("LINE ไม่ตอบกลับ จึงไม่แน่ใจว่าส่งข่าวออกไปหรือยัง ถ้าข่าวไม่เข้าแชทนี้ใน 5 นาที แปลว่าน่าจะยังไม่ได้ส่ง ให้พิมพ์ ส่งข่าว ใหม่");
+    return say(`ส่งข่าวให้เพื่อนใน LINE ราว ${count} คนแล้ว ลูกค้าที่ตอบกลับ บอทขายจะคุยต่อให้ ถ้าจะลงเพจด้วย พิมพ์ คิดโพสต์ ตามด้วยเรื่องนี้`);
   }
   if (t.kind === "post") {
     if (p.action === "แก้") {
@@ -231,7 +304,7 @@ export async function handleOwner(
       return true;
     }
     await s.saveTask(t.id, { status: "approved" });
-    return say(`${tag}อนุมัติโพสต์แล้ว คัดลอกข้อความถัดไปไปโพสต์ที่เพจ ระบบไม่โพสต์ให้เอง`, t.payload.text);
+    return say(`${tag}อนุมัติโพสต์แล้ว คัดลอกข้อความถัดไปไปโพสต์ที่เพจ ระบบไม่โพสต์ให้เอง ถ้าอยากบอกลูกค้าเก่าใน LINE ด้วย พิมพ์ ส่งข่าว ตามด้วยเรื่องนี้`, t.payload.text);
   }
   if (!test && (await s.recordExpense(t.id, t.payload)) === "already_paid") {
     await s.saveTask(t.id, { status: "cancelled" });

@@ -1,6 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage, showLineLoading } from "@/lib/line/client";
+import { broadcastLine, getLineReach } from "@/lib/line/broadcast";
 import type { LineMessage } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
@@ -105,6 +106,7 @@ async function runChatbot(event: LineEvent) {
       owner = (await ownerIds()).includes(userId);
       if (owner && (await handleOwner(text, event.message.id, createStore(), {
         reply: sendOwner, typing: () => showLineLoading(userId), write: writePost, jobChanged: notifyApprovals,
+        reach: getLineReach, broadcast: broadcastLine,
       }))) return;
     } catch (e) {
       console.error("[approvals] line", e instanceof Error ? e.message : e);

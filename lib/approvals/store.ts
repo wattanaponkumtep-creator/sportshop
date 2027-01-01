@@ -151,6 +151,9 @@ export function createStore(): Store {
       const rows = must(await db.from("owner_tasks").update(patch as never).eq("id", id).eq("status", "pending").select("id"));
       return (rows ?? []).length > 0;
     },
+    async reopenTask(id) {
+      must(await db.from("owner_tasks").update({ status: "pending", decided_at: null } as never).eq("id", id).eq("status", "approved").select("id"));
+    },
     async recordExpense(id, e) {
       // ใช้ id ของเรื่องเป็น id ของรายจ่าย กดซ้ำหรือล้มกลางทางจึงไม่ลงซ้ำ
       const exists = must(await db.from("expenses").select("id").eq("id", id).maybeSingle());

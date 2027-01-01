@@ -24,9 +24,12 @@ export type JobFacts = {
 };
 export type Expense = { category: string; amount: number; paidAt: string; note: string; jobId: string | null; jobName: string | null };
 export type Post = { topic: string; text: string; warnings: string[] };
-/** เรื่องที่ไม่ได้มาจากสถานะงาน: รายจ่ายรอยืนยัน และโพสต์รอตรวจ */
+/** จำนวนเพื่อนที่รับได้ และโควตาข้อความที่เหลือเดือนนี้ (null = ไม่จำกัด) */
+export type Reach = { audience: number; left: number | null };
+export type News = Post & { reach: Reach | null };
+/** เรื่องที่ไม่ได้มาจากสถานะงาน: รายจ่ายรอยืนยัน โพสต์รอตรวจ และข่าวรอส่ง */
 export type Task = { id: string; ref: number; status: "pending" | "approved" | "cancelled" } &
-  ({ kind: "expense"; payload: Expense } | { kind: "post"; payload: Post });
+  ({ kind: "expense"; payload: Expense } | { kind: "post"; payload: Post } | { kind: "news"; payload: News });
 export type JobRef = { id: string; code: string; label: string | null; status: string; cost: number; factoryPaid: boolean };
 export type MonthMoney = { income: number; spent: { category: string; amount: number }[] };
 /** งานทุกงานแบบย่อ ใช้สรุปประชุม */
@@ -54,7 +57,9 @@ export interface Store {
   /** คืน null ถ้าข้อความ LINE นี้สร้างไปแล้ว */
   addTask(t: Pick<Task, "kind" | "payload">, test: boolean, sourceId: string): Promise<Task | null>;
   /** แก้ได้เฉพาะเรื่องที่ยังรอ */
-  saveTask(id: string, patch: { status?: Task["status"]; payload?: Post }): Promise<boolean>;
+  saveTask(id: string, patch: { status?: Task["status"]; payload?: Post | News }): Promise<boolean>;
+  /** คืนเรื่องที่อนุมัติแล้วแต่ทำต่อไม่สำเร็จ ให้กลับมารอ */
+  reopenTask(id: string): Promise<void>;
   /** บันทึกรายจ่ายจริง เรียกซ้ำได้ ไม่ลงซ้ำ */
   recordExpense(id: string, e: Expense): Promise<"ok" | "already_paid">;
   findJobs(code: string): Promise<JobRef[]>;
@@ -217,7 +222,9 @@ function bubble(i: Item, test: boolean, siteUrl: string): Record<string, unknown
     },
   };
 }
-/** การ์ดของรายจ่ายหรือโพสต์ */
+/** ผูกปุ่มส่งกับข้อความที่เจ้าของเห็น กันการ์ดเก่าส่งข้อความที่แก้ไปแล้ว */
+export const newsKey = (n: News) => hash(n.text);
+/** การ์ดของรายจ่าย โพสต์ หรือข่าว */
 export function taskBubble(t: Task, test: boolean): Record<string, unknown> {
   const line = (x: string, extra = {}) => ({ type: "text", text: x, wrap: true, size: "sm", ...extra });
   const button = (label: string, action: Record<string, unknown>, style = "secondary") =>
@@ -230,6 +237,13 @@ export function taskBubble(t: Task, test: boolean): Record<string, unknown> {
         line(t.payload.jobName ? `งาน ${t.payload.jobName}` : "ไม่ผูกกับงาน", { color: "#666666" }),
         line(`จ่ายวันที่ ${thaiDate(bangkokDate(new Date(t.payload.paidAt)))}`, { color: "#666666" }),
       ], "บันทึก"] as const
+    : t.kind === "news" ? ["ฝ่ายการตลาด", "ขออนุมัติส่งข่าวใน LINE", [
+        line(t.payload.reach ? `ส่งถึงเพื่อนใน LINE ราว ${baht(t.payload.reach.audience)} คน` : "❌ ดูจำนวนคนรับไม่ได้ในตอนนี้", { weight: "bold" }),
+        ...(t.payload.reach ? [line(t.payload.reach.left === null ? "โควตาข้อความไม่จำกัด" : `โควตาเดือนนี้เหลือ ${baht(t.payload.reach.left)} ข้อความ ส่งแล้วเหลือราว ${baht(t.payload.reach.left - t.payload.reach.audience)}`, { color: "#666666" })] : []),
+        line(t.payload.text.slice(0, 300), { color: "#666666", maxLines: 6 }),
+        ...t.payload.warnings.map((w) => line(`⚠️ ${w}`)),
+        line("กดแล้วส่งทันที เรียกคืนไม่ได้", { size: "xs", color: "#888888" }),
+      ], "ส่งให้ลูกค้า"] as const
     : ["ฝ่ายการตลาด", "ขออนุมัติโพสต์", [
         line(t.payload.topic.slice(0, 200), { weight: "bold" }),
         line(t.payload.text.slice(0, 300), { color: "#666666", maxLines: 6 }),
@@ -247,11 +261,12 @@ export function taskBubble(t: Task, test: boolean): Record<string, unknown> {
     footer: {
       type: "box", layout: "vertical", spacing: "sm",
       contents: [
-        button(yes, { type: "message", text: `อนุมัติ ${t.ref}` }, "primary"),
+        button(yes, { type: "message", text: `อนุมัติ ${t.ref}${t.kind === "news" ? `-${newsKey(t.payload)}` : ""}` }, "primary"),
         t.kind === "expense"
           ? button("ยกเลิก", { type: "message", text: `ยกเลิก ${t.ref}` })
           : button("ส่งกลับแก้", { type: "postback", data: "fix", inputOption: "openKeyboard", fillInText: `แก้ ${t.ref} ` }),
-        ...(t.kind === "post" ? [line(`ส่งกลับแก้ พิมพ์: แก้ ${t.ref} เหตุผล`, { size: "xxs", color: "#888888" })] : []),
+        ...(t.kind === "news" ? [button("ไม่ส่งแล้ว", { type: "message", text: `ยกเลิก ${t.ref}` })] : []),
+        ...(t.kind !== "expense" ? [line(`ส่งกลับแก้ พิมพ์: แก้ ${t.ref} เหตุผล`, { size: "xxs", color: "#888888" })] : []),
       ],
     },
   };
@@ -260,7 +275,7 @@ const rank = (c: Check) => ({ missing: 0, warn: 1, ok: 2 })[c.level];
 
 export function cards(items: Item[], test: boolean, siteUrl: string, tasks: Task[] = []): Flex {
   const bubbles = [...items.map((i) => bubble(i, test, siteUrl)), ...tasks.map((t) => taskBubble(t, test))].slice(0, MAX_CARDS);
-  const names = [...items.map((i) => i.job.label ?? i.job.code), ...tasks.map((t) => (t.kind === "expense" ? `รายจ่าย ${baht(t.payload.amount)}` : "โพสต์"))];
+  const names = [...items.map((i) => i.job.label ?? i.job.code), ...tasks.map((t) => (t.kind === "expense" ? `รายจ่าย ${baht(t.payload.amount)}` : t.kind === "news" ? "ข่าวถึงลูกค้า" : "โพสต์"))];
   return {
     type: "flex",
     altText: `รออนุมัติ ${names.length} เรื่อง: ${names.join(", ")}`.slice(0, 390),
@@ -283,6 +298,7 @@ export async function meeting(s: Store, test: boolean): Promise<{ messages: Mess
   const [briefs, sales, tasks] = [await s.briefs(), await s.sales(), await s.tasks(test)];
   const pending = items.filter((i) => i.row.status === "pending");
   const posts = tasks.filter((t) => t.kind === "post").length;
+  const news = tasks.filter((t) => t.kind === "news").length;
   const total = pending.length + tasks.length;
   const back = items.filter((i) => i.row.status === "sent_back");
   const active = briefs.filter((b) => !["completed", "cancelled", "shipped"].includes(b.status));
@@ -311,7 +327,7 @@ export async function meeting(s: Store, test: boolean): Promise<{ messages: Mess
       near.length && `ครบกำหนดใน 3 วัน ${names(near)}`,
     ].filter(Boolean).join(" / ") || "ไม่มีงานเลยกำหนดหรือใกล้กำหนด"}`,
     `ฝ่ายบัญชี: งานที่ผลิตเสร็จแล้ว ลูกค้าค้าง ${sum(owe.map(remaining))} บาท (${owe.length} งาน) / ค้างจ่ายโรงงาน ${sum(payFactory.map((b) => b.cost))} บาท (${payFactory.length} งาน)`,
-    `ฝ่ายการตลาด: ${posts ? `มีโพสต์รอตรวจ ${posts} โพสต์` : "ไม่มีโพสต์รอตรวจ พิมพ์ คิดโพสต์ ตามด้วยหัวข้อ"}`,
+    `ฝ่ายการตลาด: ${[posts && `มีโพสต์รอตรวจ ${posts} โพสต์`, news && `มีข่าวรอส่ง ${news} เรื่อง`].filter(Boolean).join(" / ") || "ไม่มีโพสต์รอตรวจ พิมพ์ คิดโพสต์ หรือ ส่งข่าว ตามด้วยหัวข้อ"}`,
     "",
     back.length ? `ส่งกลับแก้ไว้: ${back.map((i) => `${jobName(i.job)} ${i.row.reason ?? ""}`.trim()).join(", ")}` : null,
     total
@@ -361,6 +377,7 @@ const HELP = [
   "ฝ่ายขาย / ฝ่ายประสานโรงงาน / ฝ่ายจัดส่ง / ฝ่ายบัญชี / ฝ่ายการตลาด = ดูงานของฝ่ายนั้น",
   "จ่าย ค่าส่ง 120 PSS-227 = จดรายจ่าย (ไม่มีเลขงานก็ได้)",
   "คิดโพสต์ หัวข้อ = ให้ฝ่ายการตลาดร่างโพสต์",
+  "ส่งข่าว เรื่อง = ร่างข้อความถึงลูกค้าใน LINE คุณกดก่อนจึงส่ง",
   "อนุมัติ 5 = อนุมัติงานเลข 5",
   "แก้ 5 เหตุผล = ส่งงานเลข 5 กลับไปแก้",
   "ทวง 5 = ข้อความเก็บเงินของงานเลข 5",
