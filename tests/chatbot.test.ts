@@ -502,6 +502,14 @@ test("เปิดงานใน SportShop ไม่สำเร็จ ลู�
   assert.match(w.owner.at(-1)!, /ไม่สำเร็จ[\s\S]*quotations\/q1/);
 });
 
+test("ลูกค้าจากเพจขอราคาหลังลดตั้งแต่ข้อความแรก ได้ราคาตามจำนวน", async () => {
+  const a = world();
+  a.w.script = [{ reply: "คิดราคาตามจำนวนให้แล้วครับ", attach: ["quote"], order: order({ items: [item("คอกลม", 50)], discount_asked: true }) }];
+  await a.say("มาจากเพจครับ คอกลม 50 ตัว ขอราคาหลังลด");
+  const sent = a.w.sent.join("\n");
+  assert.match(sent, /170/); assert.match(sent, /8,500 บาท/); assert.doesNotMatch(sent, /9,000/);
+});
+
 test("ขายราคาเต็ม: พูดเรื่องลดได้เฉพาะเมื่อลูกค้าขอ", () => {
   const o = order({ items: [item("คอกลม", 30)] });
   const tier = "ราคานี้คิดตามจำนวนให้แล้วครับ ถ้าสั่งเพิ่มถึง 50 ตัว ราคาต่อตัวจะถูกลงอีก";
