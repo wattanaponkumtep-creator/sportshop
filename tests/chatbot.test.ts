@@ -267,3 +267,12 @@ test("งานด่วน: เจ้าของพิมพ์ ต่อ แ�
   assert.equal(w.convs[0].stage, "designing");
   assert.equal(w.quotes, 1);
 });
+
+test("พิมพ์ ต่อ ตอนข้อมูลยังไม่ครบ บอทถามสิ่งที่ขาดเอง ไม่เงียบ", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order({ ...FULL, items: [{ ...item("คอกลม", 25), fabric: "" }], needed_by: "2027-01-08" }) }];
+  await say("ต้องใช้ 8 ม.ค.");
+  await say("ต่อ1", OWNER);
+  assert.match(w.pushed.at(-1)!, /ขอข้อมูลเพิ่ม[\s\S]*เนื้อผ้า[\s\S]*ไมโคร/);
+  assert.match(w.sent.at(-1)!, /ขาด: เนื้อผ้า/);
+});

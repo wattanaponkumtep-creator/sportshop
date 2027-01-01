@@ -1,7 +1,7 @@
 // ลำดับงานของบอทขาย: รับข้อความ → ให้ AI ตอบ → ปิดออเดอร์ → เจ้าของออกแบบ → ลูกค้าอนุมัติ → รับสลิป → แจ้งเจ้าของ
 // ไม่ผูกกับ LINE, Facebook หรือฐานข้อมูลโดยตรง เพื่อให้ทดสอบได้โดยไม่แตะระบบจริง
 import { think, type BotReply, type Llm, type Stage, type Turn } from "./brain";
-import { PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
+import { FABRICS, PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
 import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteText, type Order, type Quote } from "./order";
 
 export type Channel = "line" | "messenger";
@@ -305,15 +305,22 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
   if (action === "หยุด" || action === "ต่อ") {
     await d.save(c.id, action === "ต่อ" ? { mode: "bot", ownerCleared: true } : { mode: "human" });
     if (action === "หยุด") return say(`${who(c)}: บอทหยุดแล้ว คุณคุยเอง`);
-    // เจ้าของเช็กให้แล้วและข้อมูลครบ ชวนลูกค้ายืนยันเลย ไม่ต้องรอให้ลูกค้าทักมาก่อน
+    // เจ้าของเช็กให้แล้ว ชวนลูกค้าไปขั้นถัดไปเลย ไม่ต้องรอให้ลูกค้าทักมาก่อน
     const q = quoteOrder(c.order);
-    if (c.mode === "human" && c.stage === "selling" && q.ok && !missingToClose(c.order).length) {
-      const ask = `ขอบคุณที่รอครับ สรุปออเดอร์ตามนี้ครับ\n\n${quoteText(q.quote)}\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ`;
+    const missing = missingToClose(c.order);
+    if (c.mode === "human" && c.stage === "selling" && (q.ok || missing.length)) {
+      const ready = q.ok && !missing.length;
+      const fabricHint = missing.includes("เนื้อผ้า")
+        ? `\n\nเนื้อผ้าที่ไม่คิดเพิ่ม: ${Object.keys(FABRICS).filter((f) => !FABRICS[f]).join(" ")}\nบวกตัวละ 20 บาท: ${Object.keys(FABRICS).filter((f) => FABRICS[f]).join(" ")}`
+        : "";
+      const ask = ready
+        ? `ขอบคุณที่รอครับ สรุปออเดอร์ตามนี้ครับ\n\n${quoteText(q.quote)}\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ`
+        : `ขอบคุณที่รอครับ รบกวนขอข้อมูลเพิ่มก่อนสรุปออเดอร์ครับ: ${missing.join(", ")}${fabricHint}`;
       const error = await d.push(c, [ask]);
-      if (error) return say(`บอทคุยต่อแล้ว แต่ส่งสรุปถึง ${who(c)} ไม่สำเร็จ: ${error}`);
+      if (error) return say(`บอทคุยต่อแล้ว แต่ส่งข้อความถึง ${who(c)} ไม่สำเร็จ: ${error}`);
       await d.addMessage(c.id, "bot", "text", ask);
-      await d.save(c.id, { quotedKey: orderKey(c.order) });
-      return say(`${who(c)}: บอทคุยต่อแล้ว ส่งสรุปราคาให้ลูกค้ายืนยันแล้ว`);
+      if (ready) await d.save(c.id, { quotedKey: orderKey(c.order) });
+      return say(`${who(c)}: บอทคุยต่อแล้ว ${ready ? "ส่งสรุปราคาให้ลูกค้ายืนยันแล้ว" : `กำลังขอข้อมูลที่ขาด: ${missing.join(", ")}`}`);
     }
     return say(`${who(c)}: บอทคุยต่อแล้ว จะตอบเมื่อลูกค้าทักมา`);
   }
