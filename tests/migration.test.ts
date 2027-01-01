@@ -13,7 +13,7 @@ test("migration 0043 รันได้ รันซ้ำได้ และเ
   await db.exec(sql);
   await db.exec(sql);
   const { rows } = await db.query("select mode, owner_line_ids from public.chat_bot_settings");
-  assert.deepEqual(rows, [{ mode: "off", owner_line_ids: ["Uo"] }]);
+  assert.deepEqual(rows, [{ mode: "off", owner_line_ids: [] }]);
   await db.exec("insert into public.chat_conversations (channel, external_id) values ('line','U1')");
   await assert.rejects(db.exec("insert into public.chat_conversations (channel, external_id) values ('line','U1')"));
 });

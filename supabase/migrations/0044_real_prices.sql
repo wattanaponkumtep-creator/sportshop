@@ -13,9 +13,9 @@ begin
     return;
   end if;
 
-  update public.pricing_products set is_active = false;
-  update public.pricing_addons set is_active = false;
-  update public.pricing_size_surcharges set surcharge = 0; -- ราคาเท่ากันทุกไซส์
+  update public.pricing_products set is_active = false where is_active;
+  update public.pricing_addons set is_active = false where is_active;
+  update public.pricing_size_surcharges set surcharge = 0 where surcharge <> 0; -- ราคาเท่ากันทุกไซส์
 
   for g in
     select * from (values

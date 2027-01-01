@@ -14,11 +14,8 @@ create table if not exists public.chat_bot_settings (
   updated_at timestamptz not null default now()
 );
 
--- ตั้ง LINE เจ้าของร้านให้เองเฉพาะเมื่อมีผู้รับสรุปประจำวันคนเดียว
-insert into public.chat_bot_settings (id, owner_line_ids)
-select 1, case when count(*) = 1 then array_agg(line_user_id) else '{}'::text[] end
-from public.digest_recipients where is_active
-on conflict (id) do nothing;
+-- ยังไม่ผูกเจ้าของ จนกว่าจะยืนยันว่า LINE ไหนเป็นของเจ้าของร้าน
+insert into public.chat_bot_settings (id) values (1) on conflict (id) do nothing;
 
 create table if not exists public.chat_conversations (
   id uuid primary key default gen_random_uuid(),
