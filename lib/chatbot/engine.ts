@@ -1,6 +1,6 @@
-// ลำดับงานของบอทขาย: รับข้อความ → ให้ AI ตอบ → ปิดออเดอร์ → รับสลิป → แจ้งเจ้าของ
+// ลำดับงานของบอทขาย: รับข้อความ → ให้ AI ตอบ → ปิดออเดอร์ → เจ้าของออกแบบ → ลูกค้าอนุมัติ → รับสลิป → แจ้งเจ้าของ
 // ไม่ผูกกับ LINE, Facebook หรือฐานข้อมูลโดยตรง เพื่อให้ทดสอบได้โดยไม่แตะระบบจริง
-import { think, type Llm, type Stage, type Turn } from "./brain";
+import { think, type BotReply, type Llm, type Stage, type Turn } from "./brain";
 import { PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
 import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteText, type Order, type Quote } from "./order";
 
@@ -45,7 +45,8 @@ export interface Deps {
   addMessage(convId: string, role: "customer" | "bot" | "owner", kind: string, body: string, externalId?: string): Promise<number | null>;
   latestCustomerSeq(convId: string): Promise<number>;
   history(convId: string): Promise<Turn[]>;
-  createQuotation(c: Conversation, q: Quote): Promise<{ id: string; code: string }>;
+  /** สร้างใบเสนอราคา หรือแก้ใบเดิมถ้าลูกค้าแก้ออเดอร์ */
+  saveQuotation(c: Conversation, q: Quote): Promise<{ id: string; code: string }>;
   noteQuotation(id: string, note: string): Promise<void>;
   bankInfo(): Promise<string | null>;
   /** ส่งหาลูกค้าโดยไม่มี reply token คืนข้อความผิดพลาดถ้าส่งไม่ได้ */
@@ -112,8 +113,10 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if ((await d.latestCustomerSeq(conv.id)) !== seq) return;
 
   const turns = await d.history(conv.id);
-  const merge = (o: Order) => (conv.stage === "selling" ? mergeOrder(conv.order, o) : conv.order);
-  let out = null;
+  const canEdit = conv.stage === "designing" || conv.stage === "design_review";
+  const isSelling = (r: BotReply) => conv.stage === "selling" || (canEdit && r.edit_order);
+  const merge = (r: BotReply) => (isSelling(r) ? mergeOrder(conv.order, r.order) : conv.order);
+  let out: BotReply | null = null;
   try {
     out = await think(d.llm, conv.order, conv.stage, turns, merge, d.now());
   } catch (e) {
@@ -126,12 +129,28 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     return;
   }
 
-  const order = merge(out.order);
+  const order = merge(out);
   const q = quoteOrder(order);
   const key = orderKey(order);
   const current: Conversation = { ...conv, order };
+  const selling = isSelling(out);
 
-  if (conv.stage === "selling") {
+  if (canEdit && selling) {
+    // ลูกค้าแก้ออเดอร์ก่อนมัดจำ กลับไปสรุปราคาและยืนยันใหม่
+    if (!(await d.moveStage(conv.id, [conv.stage], "selling"))) return;
+    await alertOwner(current, s, d, `ลูกค้าขอแก้ออเดอร์ พักงานออกแบบไว้ก่อน บอทกำลังสรุปราคาใหม่: ${body.slice(0, 300)}`);
+  } else if (canEdit && out.owner !== "takeover") {
+    if (conv.stage === "design_review" && out.design_approved && !out.design_changes) {
+      await askDeposit(m, current, s, d);
+      return;
+    }
+    if (out.design_changes) {
+      await d.moveStage(conv.id, ["design_review"], "designing");
+      await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${out.design_changes}\nส่งแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${conv.ref}`);
+    }
+  }
+
+  if (selling) {
     if (out.owner !== "takeover" && !conv.ownerCleared && !q.ok && q.needsOwner) {
       await d.save(conv.id, { order });
       await takeover(m, current, s, d, q.needsOwner, "แบบนี้ขอให้เจ้าของร้านเช็กและเสนอราคาให้นะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ");
@@ -158,7 +177,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
 
   const attach = new Set<string>(out.attach);
   // ข้อมูลครบแต่ลูกค้ายังไม่เห็นยอดล่าสุด ให้แนบสรุปเสมอ ไม่อย่างนั้นจะยืนยันไม่ได้
-  const ready = conv.stage === "selling" && q.ok && !missingToClose(order).length;
+  const ready = selling && q.ok && !missingToClose(order).length;
   if (ready && conv.quotedKey !== key) attach.add("quote");
   const texts = [out.reply];
   if (attach.has("price_table")) texts.push(PRICE_TABLE_TEXT);
@@ -185,24 +204,36 @@ async function send(m: Inbound, c: Conversation, d: Deps, texts: string[]) {
 }
 
 async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d: Deps) {
-  const bank = await d.bankInfo();
-  if (!bank) {
-    await takeover(m, c, s, d, "ลูกค้ายืนยันออเดอร์ แต่ยังไม่ได้ใส่บัญชีร้านในหน้าตั้งค่า", HANDOFF_TEXT);
-    return;
-  }
-  if (!(await d.moveStage(c.id, ["selling"], "awaiting_deposit"))) return;
+  if (!(await d.moveStage(c.id, ["selling"], "designing"))) return;
   const test = isOwner(s, m);
-  const quotation = test ? null : await d.createQuotation(c, q);
+  const quotation = test ? null : await d.saveQuotation(c, q);
   if (quotation) await d.save(c.id, { quotationId: quotation.id });
   await send(m, c, d, [
     `รับออเดอร์แล้วครับ${quotation ? ` เลขที่ ${quotation.code}` : ""}\n\n${quoteText(q)}`,
-    `โอนมัดจำ ${baht(q.deposit)} บาท ได้ที่\n${bank}\n\nโอนแล้วส่งรูปสลิปในแชทนี้ได้เลยครับ หลังร้านยืนยันยอด เจ้าของร้านจะออกแบบและส่งให้ตรวจก่อนผลิตครับ`,
+    "ยังไม่ต้องโอนนะครับ เจ้าของร้านจะออกแบบให้ฟรีและส่งให้ดูในแชทนี้ แก้ได้จนพอใจ ถูกใจแล้วค่อยมัดจำครับ ระหว่างนี้ส่งโลโก้ รูปตัวอย่าง และรายชื่อ เบอร์ ไซส์ทีละตัวมาได้เลยครับ",
   ]);
   await alertOwner(c, s, d, [
-    `${test ? "[ทดสอบ] " : ""}ปิดออเดอร์ได้แล้ว รอมัดจำ ${quotation?.code ?? ""}`,
+    `${test ? "[ทดสอบ] " : ""}ลูกค้ายืนยันออเดอร์แล้ว รอคุณออกแบบ ${quotation?.code ?? ""}`,
     orderSummary(c.order),
     quotation && `${d.siteUrl}/quotations/${quotation.id}`,
+    `ส่งรูปแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${c.ref}`,
   ].filter(Boolean).join("\n"));
+}
+
+/** ลูกค้าอนุมัติแบบแล้ว ส่งยอดมัดจำกับบัญชีร้าน */
+async function askDeposit(m: Inbound, c: Conversation, s: Settings, d: Deps) {
+  const q = quoteOrder(c.order);
+  const bank = await d.bankInfo();
+  if (!q.ok || !bank) {
+    await takeover(m, c, s, d, "ลูกค้าอนุมัติแบบแล้ว แต่บอทขอมัดจำไม่ได้ เพราะไม่มียอดหรือยังไม่ได้ใส่บัญชีร้านในหน้าตั้งค่า", HANDOFF_TEXT);
+    return;
+  }
+  if (!(await d.moveStage(c.id, ["design_review"], "awaiting_deposit"))) return;
+  if (c.quotationId) await d.noteQuotation(c.quotationId, "ลูกค้าอนุมัติแบบแล้วในแชท");
+  await send(m, c, d, [
+    `ขอบคุณที่อนุมัติแบบครับ มัดจำ ${baht(q.quote.deposit)} บาท จากยอดรวม ${baht(q.quote.total)} บาท โอนได้ที่\n${bank}\n\nโอนแล้วส่งรูปสลิปในแชทนี้ได้เลยครับ ร้านจะเริ่มผลิตหลังยืนยันยอด`,
+  ]);
+  await alertOwner(c, s, d, `ลูกค้าอนุมัติแบบแล้ว บอทส่งบัญชีและขอมัดจำ ${baht(q.quote.deposit)} บาทให้แล้ว`);
 }
 
 async function takeover(m: Inbound, c: Conversation, s: Settings, d: Deps, reason: string, reply: string) {
@@ -236,6 +267,7 @@ export async function ownerRepliedElsewhere(channel: Channel, externalId: string
 const HELP = [
   "คำสั่งของเจ้าของร้าน",
   "บอท เปิด / บอท ทดสอบ / บอท ปิด",
+  "ส่งแบบ 12 = ส่งรูปแบบในแชทร้านแล้ว ให้บอทขอคำอนุมัติ",
   "รับเงิน 12 = มัดจำของลูกค้า #12 เข้าแล้ว",
   "ตอบ 12 ข้อความ = ส่งข้อความถึงลูกค้า #12",
   "หยุด 12 = คุณคุยเอง   ต่อ 12 = ให้บอทคุยต่อ",
@@ -262,7 +294,7 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     return say("ล้างแชททดสอบแล้ว");
   }
 
-  const cmd = text.match(/^(รับเงิน|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
+  const cmd = text.match(/^(ส่งแบบ|รับเงิน|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
   if (!cmd) return false;
   const [, action, ref, rest] = cmd;
   const c = await d.byRef(Number(ref));
@@ -279,12 +311,23 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     await d.addMessage(c.id, "owner", "text", rest);
     return say(`ส่งถึง ${who(c)} แล้ว`);
   }
+  if (action === "ส่งแบบ") {
+    if (!(await d.moveStage(c.id, ["designing", "design_review"], "design_review"))) {
+      return say(`${who(c)} ไม่ได้อยู่ขั้นออกแบบ`);
+    }
+    await d.save(c.id, { mode: "bot" });
+    const ask = ["ส่งแบบเสื้อให้ดูแล้วครับ", rest, "ถ้าถูกใจพิมพ์ว่า อนุมัติแบบ ได้เลย หรืออยากแก้ตรงไหนบอกได้ครับ แก้ฟรีครับ"].filter(Boolean).join("\n");
+    const error = await d.push(c, [ask]);
+    if (error) return say(`ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}`);
+    await d.addMessage(c.id, "bot", "text", ask);
+    return say(`แจ้ง ${who(c)} ให้ตรวจแบบแล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง`);
+  }
   // รับเงิน
   if (!(await d.moveStage(c.id, ["awaiting_deposit", "slip_sent"], "deposit_paid"))) {
     return say(`${who(c)} ไม่ได้อยู่ขั้นรอมัดจำ หรือยืนยันไปแล้ว`);
   }
   if (c.quotationId) await d.noteQuotation(c.quotationId, "ได้รับมัดจำแล้ว (เจ้าของยืนยันทาง LINE)");
-  const thanks = "ร้านได้รับมัดจำเรียบร้อยแล้ว ขอบคุณครับ เจ้าของร้านจะออกแบบและส่งให้ตรวจในแชทนี้ก่อนผลิต ระหว่างนี้ส่งรายชื่อ เบอร์ และไซส์ทีละตัวมาได้เลยครับ";
+  const thanks = "ร้านได้รับมัดจำเรียบร้อยแล้ว ขอบคุณครับ ถ้ายังไม่ได้ส่งรายชื่อ เบอร์ และไซส์ทีละตัว ส่งมาได้เลยครับ ร้านจะตรวจให้ครบก่อนส่งผลิต";
   const error = await d.push(c, [thanks]);
   if (!error) await d.addMessage(c.id, "bot", "text", thanks);
   return say([

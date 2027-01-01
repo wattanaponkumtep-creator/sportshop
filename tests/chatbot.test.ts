@@ -31,7 +31,7 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
       const n = w.script.shift();
       if (n === undefined) throw new Error("บทหมด");
       if (n instanceof Error) throw n;
-      return typeof n === "string" ? n : JSON.stringify({ reply: "ครับ", attach: [], order: EMPTY_ORDER, customer_confirmed: false, owner: "none", owner_reason: "", ...n });
+      return typeof n === "string" ? n : JSON.stringify({ reply: "ครับ", attach: [], order: EMPTY_ORDER, customer_confirmed: false, design_approved: false, design_changes: "", edit_order: false, owner: "none", owner_reason: "", ...n });
     },
     settings: async () => w.settings,
     setMode: async (m) => { w.settings.mode = m; },
@@ -53,7 +53,7 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     },
     latestCustomerSeq: async (c) => Math.max(0, ...msgs.filter((m) => m.conv === c && m.role === "customer").map((m) => m.seq)),
     history: async (c) => msgs.filter((m) => m.conv === c).map((m) => ({ role: m.role === "customer" ? "user" as const : "assistant" as const, text: m.body })),
-    createQuotation: async () => { w.quotes++; return { id: "q1", code: "QT700001" }; },
+    saveQuotation: async () => { w.quotes++; return { id: "q1", code: "QT700001" }; },
     noteQuotation: async () => {}, bankInfo: async () => w.bank,
     push: async (_c, t) => { w.pushed.push(...t); return null; },
     notifyOwner: async (_s, t) => { w.owner.push(t); },
@@ -75,7 +75,8 @@ test("ราคาตรงกับไฟล์ข้อมูลร้าน",
   // คละคอในลายเดียวกันนับรวม ของเพิ่มไม่ลด
   assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 4), item("คอปก", 5)], pants_qty: 20, socks_qty: 2 }), 15 * 175 + 5 * 240 + 200 + 2600 + 160);
   // โลโก้ 3D ปกทอ ปลายแขนทอ คิดต่อตัว
-  assert.equal(total({ items: [item("คอปก", 20)], logo_3d_qty: 20, woven_collar_qty: 20, woven_cuff_qty: 5 }), 4800 + 900 + 800 + 100);
+  assert.equal(total({ items: [item("คอปก", 20)], logo_3d_qty: 40, woven_collar_qty: 20, woven_cuff_qty: 5 }), 4800 + 1800 + 800 + 100);
+  assert.equal((total({ items: [item("คอปก", 20)], logo_3d_qty: 20, woven_collar_qty: 20, woven_cuff_qty: 20 }) as number) - 4800, 20 * 105);
   // คนละลายไม่นับรวม
   assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 0, "A"), item("คอกลม", 15, "ไมโคร", 0, "B")] }), 5400);
   const half = quoteOrder(order({ items: [item("คอกลม", 21)] }));
@@ -116,8 +117,26 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   assert.equal(w.quotes, 0);
   await say("ยืนยันครับ");
   assert.equal(w.quotes, 1);
-  assert.match(w.sent.at(-1)!, /โอนมัดจำ 1,350 บาท[\s\S]*ธนาคารทดสอบ/);
+  assert.equal(w.convs[0].stage, "designing");
+  assert.doesNotMatch(w.sent.join(), /ธนาคารทดสอบ/); // ยังไม่ขอเงินก่อนอนุมัติแบบ
   assert.match(w.owner.at(-1)!, /QT700001[\s\S]*quotations\/q1/);
+  assert.match(w.owner.at(-1)!, /ส่งแบบ 1/);
+  // อนุมัติก่อนเห็นแบบไม่นับ และรูประหว่างออกแบบไม่ใช่สลิป
+  w.script = [{ design_approved: true }, {}];
+  await say("โอเค"); await say("", "Ucust", "image");
+  assert.equal(w.convs[0].stage, "designing");
+  await say("ส่งแบบ 1", OWNER);
+  assert.match(w.pushed.at(-1)!, /อนุมัติแบบ/);
+  w.script = [{ design_changes: "ขอสีเข้มขึ้น" }];
+  await say("ขอสีเข้มขึ้น");
+  assert.equal(w.convs[0].stage, "designing");
+  assert.match(w.owner.at(-1)!, /สีเข้มขึ้น/);
+  await say("ส่งแบบ 1", OWNER);
+  w.pushed.length = 0;
+  w.script = [{ design_approved: true }];
+  await say("อนุมัติแบบ");
+  assert.equal(w.convs[0].stage, "awaiting_deposit");
+  assert.match(w.sent.at(-1)!, /มัดจำ 1,350 บาท[\s\S]*ธนาคารทดสอบ/);
   await say("", "Ucust", "image");
   assert.equal(w.convs[0].stage, "slip_sent");
   assert.match(w.owner.at(-1)!, /1,350[\s\S]*รับเงิน 1/);
@@ -209,11 +228,24 @@ test("ไม่ตอบซ้ำ ไม่แทรกลูกค้าเด�
   assert.equal(w.convs.find((c) => c.externalId === "fb1")!.mode, "human");
 });
 
-test("ไม่มีเลขบัญชีร้าน ไม่ปิดออเดอร์เอง", async () => {
+test("แก้จำนวนระหว่างออกแบบ ต้องยืนยันยอดใหม่ก่อน", async () => {
+  const { w, say } = world();
+  const more = order({ ...FULL, items: [item("คอกลม", 20)] });
+  w.script = [{ order: order(FULL) }, { order: order(FULL), customer_confirmed: true }, { order: more, edit_order: true }, { order: more, customer_confirmed: true }];
+  await say("a"); await say("ยืนยัน"); await say("เพิ่มเป็น 20 ตัว");
+  assert.equal(w.convs[0].stage, "selling");
+  assert.match(w.sent.at(-1)!, /3,500/);
+  await say("ยืนยัน");
+  assert.equal(w.convs[0].stage, "designing");
+});
+
+test("ไม่มีเลขบัญชีร้าน ไม่ขอมัดจำเอง", async () => {
   const { w, say } = world();
   w.bank = null;
   w.script = [{ order: order(FULL) }, { order: order(FULL), customer_confirmed: true }];
-  await say("a"); await say("ยืนยัน");
-  assert.equal(w.quotes, 0);
+  await say("a"); await say("ยืนยัน"); await say("ส่งแบบ 1", OWNER);
+  w.script = [{ design_approved: true }];
+  await say("อนุมัติ");
+  assert.equal(w.convs[0].stage, "design_review");
   assert.equal(w.convs[0].mode, "human");
 });

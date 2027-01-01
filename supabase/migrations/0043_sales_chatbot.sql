@@ -28,7 +28,7 @@ create table if not exists public.chat_conversations (
   display_name text,
   mode text not null default 'bot' check (mode in ('bot', 'human')),
   stage text not null default 'selling'
-    check (stage in ('selling', 'awaiting_deposit', 'slip_sent', 'deposit_paid')),
+    check (stage in ('selling', 'designing', 'design_review', 'awaiting_deposit', 'slip_sent', 'deposit_paid')),
   order_data jsonb not null default '{}'::jsonb,
   quoted_key text,                               -- ออเดอร์ที่ลูกค้าเห็นสรุปราคาแล้ว
   quotation_id uuid references public.quotations(id) on delete set null,

@@ -466,7 +466,7 @@ export interface ChatConversation {
   external_id: string;
   display_name: string | null;
   mode: "bot" | "human";
-  stage: "selling" | "awaiting_deposit" | "slip_sent" | "deposit_paid";
+  stage: "selling" | "designing" | "design_review" | "awaiting_deposit" | "slip_sent" | "deposit_paid";
   order_data: unknown;
   quoted_key: string | null;
   quotation_id: string | null;

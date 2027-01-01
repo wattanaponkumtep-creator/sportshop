@@ -114,9 +114,9 @@ export function createDeps(): Deps {
       }
       return turns;
     },
-    async createQuotation(c, q) {
+    async saveQuotation(c, q) {
       const o = c.order;
-      const row = must(await db.from("quotations").insert({
+      const values = {
         customer_name: o.team_name || o.contact_name || c.name || `ลูกค้าแชท #${c.ref}`,
         customer_phone: o.phone || null,
         product_name: o.items.length === 1 ? q.lines[0].label : `เสื้อพิมพ์ลาย ${o.items.length} แบบ`,
@@ -131,7 +131,11 @@ export function createDeps(): Deps {
           o.delivery && `จัดส่ง: ${o.delivery}`, `แบบ: ${o.design_brief}`, "ยอดยังไม่รวมค่าส่ง",
         ].filter(Boolean).join("\n"),
         status: "accepted",
-      } as never).select("id, quote_code").single()) as unknown as { id: string; quote_code: string };
+      };
+      const query = c.quotationId
+        ? db.from("quotations").update(values as never).eq("id", c.quotationId)
+        : db.from("quotations").insert(values as never);
+      const row = must(await query.select("id, quote_code").single()) as unknown as { id: string; quote_code: string };
       return { id: row.id, code: row.quote_code };
     },
     async noteQuotation(id, note) {

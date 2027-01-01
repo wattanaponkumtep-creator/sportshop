@@ -92,7 +92,7 @@ export function quoteOrder(order: Order): QuoteResult {
   add("แขนยาว บวกเพิ่ม", order.items.reduce((s, i) => s + i.long_sleeve_qty, 0), LONG_SLEEVE);
   add("กางเกง", order.pants_qty, PANTS);
   add("ถุงเท้า", order.socks_qty, SOCKS);
-  add("โลโก้ 3D", order.logo_3d_qty, LOGO_3D);
+  add("โลโก้ 3D (จุด)", order.logo_3d_qty, LOGO_3D);
   add("ปกทอ", order.woven_collar_qty, WOVEN_COLLAR);
   add("ปลายแขนทอ", order.woven_cuff_qty, WOVEN_CUFF);
 
@@ -102,7 +102,7 @@ export function quoteOrder(order: Order): QuoteResult {
   return { ok: true, quote: { lines, shirtQty, total, deposit, balance: total - deposit } };
 }
 
-/** ข้อมูลที่ต้องมีก่อนปิดออเดอร์และขอมัดจำ */
+/** ข้อมูลที่ต้องมีก่อนปิดออเดอร์และส่งให้ออกแบบ */
 export function missingToClose(order: Order): string[] {
   const q = quoteOrder(order);
   const out = q.ok ? [] : [...q.missing];
@@ -139,7 +139,7 @@ export function quoteText(q: Quote): string {
     "สรุปราคา",
     ...q.lines.map((l) => `• ${l.label}: ${l.qty} × ${baht(l.unit)} = ${baht(l.amount)}`),
     `รวม ${baht(q.total)} บาท (ยังไม่รวมค่าส่ง)`,
-    `มัดจำก่อนผลิต ${DEPOSIT_PCT}% = ${baht(q.deposit)} บาท`,
+    `มัดจำ ${DEPOSIT_PCT}% หลังยืนยันแบบ = ${baht(q.deposit)} บาท`,
     `ที่เหลือ ${baht(q.balance)} บาท พร้อมค่าส่ง จ่ายเมื่อเสื้อผลิตเสร็จ ก่อนส่งของ`,
   ].join("\n");
 }
