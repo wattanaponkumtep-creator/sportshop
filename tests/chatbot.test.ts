@@ -249,3 +249,21 @@ test("ไม่มีเลขบัญชีร้าน ไม่ขอมั�
   assert.equal(w.convs[0].stage, "design_review");
   assert.equal(w.convs[0].mode, "human");
 });
+
+test("งานด่วน: เจ้าของพิมพ์ ต่อ แล้วบอทชวนยืนยันเองจนปิดออเดอร์ได้", async () => {
+  const { w, say } = world();
+  const rush = order({ ...FULL, needed_by: "2027-01-08" });
+  w.script = [{ order: rush }, { order: rush, customer_confirmed: true }];
+  await say("ต้องใช้ 8 ม.ค.");
+  assert.equal(w.convs[0].mode, "human");
+  await say("ส่งแบบ 1", OWNER);
+  assert.match(w.sent.at(-1)!, /ยังไม่ได้ยืนยันสั่งซื้อ[\s\S]*ต่อ 1/);
+  await say("ต่อ 1", OWNER);
+  assert.match(w.pushed.at(-1)!, /สรุปราคา[\s\S]*ยืนยัน/);
+  const n = w.pushed.length;
+  await say("ต่อ 1", OWNER);
+  assert.equal(w.pushed.length, n); // พิมพ์ซ้ำไม่ส่งซ้ำ
+  await say("ยืนยัน");
+  assert.equal(w.convs[0].stage, "designing");
+  assert.equal(w.quotes, 1);
+});

@@ -304,7 +304,18 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
 
   if (action === "หยุด" || action === "ต่อ") {
     await d.save(c.id, action === "ต่อ" ? { mode: "bot", ownerCleared: true } : { mode: "human" });
-    return say(`${who(c)}: ${action === "ต่อ" ? "บอทคุยต่อแล้ว" : "บอทหยุดแล้ว คุณคุยเอง"}`);
+    if (action === "หยุด") return say(`${who(c)}: บอทหยุดแล้ว คุณคุยเอง`);
+    // เจ้าของเช็กให้แล้วและข้อมูลครบ ชวนลูกค้ายืนยันเลย ไม่ต้องรอให้ลูกค้าทักมาก่อน
+    const q = quoteOrder(c.order);
+    if (c.mode === "human" && c.stage === "selling" && q.ok && !missingToClose(c.order).length) {
+      const ask = `ขอบคุณที่รอครับ สรุปออเดอร์ตามนี้ครับ\n\n${quoteText(q.quote)}\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ`;
+      const error = await d.push(c, [ask]);
+      if (error) return say(`บอทคุยต่อแล้ว แต่ส่งสรุปถึง ${who(c)} ไม่สำเร็จ: ${error}`);
+      await d.addMessage(c.id, "bot", "text", ask);
+      await d.save(c.id, { quotedKey: orderKey(c.order) });
+      return say(`${who(c)}: บอทคุยต่อแล้ว ส่งสรุปราคาให้ลูกค้ายืนยันแล้ว`);
+    }
+    return say(`${who(c)}: บอทคุยต่อแล้ว จะตอบเมื่อลูกค้าทักมา`);
   }
   if (action === "ตอบ") {
     if (!rest) return say(`พิมพ์ข้อความต่อท้ายด้วย เช่น ตอบ ${ref} ผ้าไมโครใส่สบายครับ`);
@@ -315,7 +326,8 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
   }
   if (action === "ส่งแบบ") {
     if (!(await d.moveStage(c.id, ["designing", "design_review"], "design_review"))) {
-      return say(`${who(c)} ไม่ได้อยู่ขั้นออกแบบ`);
+      if (c.stage !== "selling") return say(`${who(c)} อนุมัติแบบไปแล้ว ไม่ต้องส่งแบบซ้ำ`);
+      return say(`${who(c)} ยังไม่ได้ยืนยันสั่งซื้อ จึงยังส่งแบบไม่ได้\n${c.mode === "human" ? `พิมพ์ ต่อ ${ref} ให้บอทชวนลูกค้ายืนยันก่อน` : "รอลูกค้ายืนยันออเดอร์ก่อน บอทจะแจ้งคุณเอง"}`);
     }
     await d.save(c.id, { mode: "bot" });
     const ask = ["ส่งแบบเสื้อให้ดูแล้วครับ", rest, "ถ้าถูกใจพิมพ์ว่า อนุมัติแบบ ได้เลย หรืออยากแก้ตรงไหนบอกได้ครับ แก้ฟรีครับ"].filter(Boolean).join("\n");
