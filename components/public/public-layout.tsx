@@ -65,6 +65,7 @@ export async function PublicFooter() {
           <ul className="space-y-1.5 text-sm text-muted-foreground">
             <li><Link href="/portfolio" className="hover:text-foreground">ผลงานของเรา</Link></li>
             <li><Link href="/quote" className="hover:text-foreground">ขอใบเสนอราคา</Link></li>
+            <li><Link href="/privacy" className="hover:text-foreground">นโยบายความเป็นส่วนตัว</Link></li>
           </ul>
         </div>
         <div>

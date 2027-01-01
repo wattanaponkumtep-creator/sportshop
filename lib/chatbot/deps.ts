@@ -7,7 +7,7 @@ import { generateText } from "@/lib/ai/generate";
 import type { ChatBotSettings, ChatConversation } from "@/lib/types/database";
 import { EMPTY_ORDER, type Conversation, type Deps, type Image, type Settings } from "./engine";
 import { orderSchema } from "./order";
-import { sendMessenger } from "./messenger";
+import { getFacebookImage, sendMessenger } from "./messenger";
 import { createJobs } from "./jobs";
 import { notifyApprovals } from "@/lib/approvals/store";
 
@@ -191,12 +191,12 @@ export function createDeps(): Deps {
       }
       if (!s.ownerLineIds.length) console.error("[chatbot] ยังไม่ได้ตั้ง LINE เจ้าของร้านใน chat_bot_settings");
     },
-    async saveImage(messageId, convId) {
+    async saveImage(messageId, convId, url) {
       try {
         const seen = must(await db.from("chat_images").select("id").eq("source_id", messageId).maybeSingle());
         if (seen) return "duplicate";
         if (!isR2Configured()) throw new Error("ยังไม่ได้ตั้งค่าที่เก็บรูป");
-        const [full, small] = await Promise.all([getLineImage(messageId), getLineImage(messageId, true)]);
+        const [full, small] = url ? [await getFacebookImage(url), null] : await Promise.all([getLineImage(messageId), getLineImage(messageId, true)]);
         if (!full) return "failed";
         if (full.body.byteLength > MAX_IMAGE) return "too_big";
         const ext = (t: string) => (t === "image/png" ? "png" : "jpg");

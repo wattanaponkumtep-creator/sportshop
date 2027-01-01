@@ -1,15 +1,10 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound, ownerRepliedElsewhere } from "@/lib/chatbot/engine";
+import { planPageEvent, type PageEvent } from "@/lib/chatbot/messenger-events";
 import { sendMessenger, verifyMessengerSignature } from "@/lib/chatbot/messenger";
 
 export const maxDuration = 60;
-
-type Event = {
-  sender?: { id?: string };
-  recipient?: { id?: string };
-  message?: { mid?: string; text?: string; is_echo?: boolean; app_id?: number | string; attachments?: { type: string }[] };
-};
 
 /** Meta เรียกครั้งเดียวตอนผูก webhook */
 export async function GET(request: NextRequest) {
@@ -26,7 +21,7 @@ export async function POST(request: NextRequest) {
   if (!verifyMessengerSignature(raw, request.headers.get("x-hub-signature-256"))) {
     return new NextResponse("Invalid signature", { status: 401 });
   }
-  let body: { object?: string; entry?: { messaging?: Event[] }[] };
+  let body: { object?: string; entry?: { messaging?: PageEvent[] }[] };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -35,26 +30,23 @@ export async function POST(request: NextRequest) {
   if (body.object !== "page") return NextResponse.json({ ok: true });
 
   const events = (body.entry ?? []).flatMap((e) => e.messaging ?? []);
+  // ยังไม่ตั้ง FB_BOT_MODE=on = ลองต่อเพจ ตอบเฉพาะคำทดสอบ
+  const live = process.env.FB_BOT_MODE?.trim() === "on";
   after(() => Promise.all(events.map(async (ev) => {
-    const msg = ev.message;
-    if (!msg?.mid) return;
+    const p = planPageEvent(ev, live, process.env.FB_APP_ID?.trim());
+    if (p.do === "ignore") return;
     try {
-      const deps = createDeps();
-      if (msg.is_echo) {
-        // echo ของบอทเองไม่นับ ของคนตอบจากกล่องข้อความเพจ = เจ้าของคุยเอง
-        if (String(msg.app_id ?? "") !== process.env.FB_APP_ID?.trim() && ev.recipient?.id) {
-          await ownerRepliedElsewhere("messenger", ev.recipient.id, msg.text ?? "[ร้านส่งรูปหรือไฟล์]", msg.mid, deps);
-        }
+      if (p.do === "probe") {
+        const error = await sendMessenger(p.psid, ["ต่อเพจกับ SportShop สำเร็จแล้วครับ"]);
+        if (error) throw new Error(error);
         return;
       }
-      const psid = ev.sender?.id;
-      if (!psid) return;
+      const deps = createDeps();
+      if (p.do === "owner") return await ownerRepliedElsewhere("messenger", p.psid, p.text, p.mid, deps);
       await handleInbound({
-        channel: "messenger", externalId: psid, messageId: msg.mid,
-        kind: msg.text ? "text" : msg.attachments?.[0]?.type ?? "other",
-        text: msg.text ?? "",
+        channel: "messenger", externalId: p.psid, messageId: p.mid, kind: p.kind, text: p.text, imageUrls: p.imageUrls,
         reply: async (texts) => {
-          const error = await sendMessenger(psid, texts);
+          const error = await sendMessenger(p.psid, texts);
           if (error) throw new Error(error);
         },
       }, deps);

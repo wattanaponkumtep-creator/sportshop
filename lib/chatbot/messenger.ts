@@ -1,8 +1,9 @@
 import "server-only";
 import crypto from "node:crypto";
+import { isFacebookImage } from "./messenger-events";
 
-// ต้องตั้ง: FB_PAGE_ID, FB_PAGE_ACCESS_TOKEN, FB_APP_SECRET, FB_APP_ID, FB_VERIFY_TOKEN
-const GRAPH = `https://graph.facebook.com/${process.env.FB_GRAPH_VERSION?.trim() || "v23.0"}`;
+// ต้องตั้ง: FB_PAGE_ID, FB_PAGE_ACCESS_TOKEN, FB_APP_SECRET, FB_APP_ID, FB_VERIFY_TOKEN และ FB_BOT_MODE=on เมื่อพร้อมให้บอทตอบลูกค้าเพจ
+const GRAPH = `https://graph.facebook.com/${process.env.FB_GRAPH_VERSION?.trim() || "v26.0"}`;
 const MAX_TEXT = 1900; // Messenger จำกัดข้อความละ 2,000 ตัวอักษร
 
 export function verifyMessengerSignature(body: string, header: string | null): boolean {
@@ -33,4 +34,13 @@ export async function sendMessenger(psid: string, texts: string[], imageUrls: st
     }
   }
   return null;
+}
+
+/** ลิงก์รูปจาก Messenger หมดอายุได้ จึงโหลดเก็บตอนได้รับ */
+export async function getFacebookImage(url: string): Promise<{ body: ArrayBuffer; type: string } | null> {
+  if (!isFacebookImage(url)) return null;
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  const type = res.headers.get("content-type")?.split(";")[0] ?? "";
+  if (!res.ok || !/^image\/(png|jpe?g)$/.test(type)) return null;
+  return { body: await res.arrayBuffer(), type };
 }

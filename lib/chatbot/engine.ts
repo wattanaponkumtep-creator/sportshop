@@ -41,6 +41,8 @@ export type Inbound = {
   externalId: string;
   messageId: string;
   kind: string; // text, image, sticker, ...
+  /** ลิงก์รูปจาก Messenger (LINE โหลดจาก messageId) */
+  imageUrls?: string[];
   text: string;
   /** ส่งคำตอบให้ลูกค้าคนนี้ (LINE ใช้ reply token ก่อน) */
   reply: (texts: string[], buttons?: QuickButton[]) => Promise<void>;
@@ -71,7 +73,7 @@ export interface Deps {
   push(c: Conversation, texts: string[], images?: Image[]): Promise<string | null>;
   notifyOwner(s: Settings, text: string, images?: Image[]): Promise<void>;
   /** เก็บรูปจากแชท convId คือลูกค้าที่ส่งมา หรือ null ถ้าเป็นรูปแบบจากเจ้าของ */
-  saveImage(messageId: string, convId: string | null): Promise<"ok" | "duplicate" | "too_big" | "failed">;
+  saveImage(messageId: string, convId: string | null, url?: string): Promise<"ok" | "duplicate" | "too_big" | "failed">;
   /** รูปแบบจากเจ้าของชุดล่าสุดที่ยังไม่ได้ส่งให้ใคร เรียงเก่าไปใหม่ */
   waitingDesigns(): Promise<(Image & { messageId: string })[]>;
   /** จองรูปแบบครั้งเดียว คืนเฉพาะรูปที่จองได้ กันส่งซ้ำ convId null = ทิ้ง */
@@ -161,7 +163,10 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if (seq === null) return; // ระบบส่งข้อความเดิมซ้ำ
 
   // รูปอ้างอิงของลูกค้า เก็บไว้ส่งให้เจ้าของพร้อมบรีฟ หลังอนุมัติแบบแล้วรูปมักเป็นสลิป จึงไม่เก็บ
-  if (m.kind === "image" && m.channel === "line" && ["selling", "designing", "design_review"].includes(conv.stage)) await d.saveImage(m.messageId, conv.id);
+  if (["selling", "designing", "design_review"].includes(conv.stage)) {
+    if (m.imageUrls?.length) await Promise.all(m.imageUrls.map((url, i) => d.saveImage(`${m.messageId}:${i}`, conv.id, url)));
+    else if (m.kind === "image" && m.channel === "line") await d.saveImage(m.messageId, conv.id);
+  }
 
   if (conv.mode === "human") {
     // ลูกค้าที่เจ้าของคุยเองอยู่แล้วและบอทไม่เคยส่งต่อ ไม่ต้องแจ้งซ้ำ
