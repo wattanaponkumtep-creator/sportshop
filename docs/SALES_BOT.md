@@ -9,6 +9,7 @@
 
 ## เปิดใช้
 1. รัน `supabase/migrations/0043_sales_chatbot.sql` ก่อน deploy (ค่าเริ่มต้นคือปิด)
+   และ `supabase/migrations/0044_real_prices.sql` เพื่อใส่ราคาจริงในหน้าคำนวณราคา (ปิดราคาตัวอย่าง ไม่ลบ)
 2. ตรวจว่า `chat_bot_settings.owner_line_ids` เป็น LINE ของเจ้าของร้าน
 3. AI ใช้ `ANTHROPIC_API_KEY` ก่อน ถ้าไม่มีจะใช้ `GEMINI_API_KEY`
 4. เจ้าของพิมพ์ใน LINE ของร้าน: `บอท ทดสอบ` แล้วลองคุย จากนั้น `บอท เปิด` พิมพ์ `คำสั่ง` เพื่อดูคำสั่งทั้งหมด
