@@ -40,12 +40,13 @@ test("AI ช้าทุกรุ่น ต้องคืน error ก่อน
 test("มี deadline: คิดสั้นตามแบบของแต่ละรุ่น ไม่มี deadline: เหมือนเดิม", async () => {
   const calls = fakeGemini([]);
   assert.equal((await generateText({ prompt: "x", deadline: Date.now() + 5000 })).ok, true);
-  assert.deepEqual(calls[0].config.thinkingConfig, { thinkingLevel: "low" });
+  assert.equal(calls[0].model, "gemini-2.5-flash");
+  assert.deepEqual(calls[0].config.thinkingConfig, { thinkingBudget: 0 });
   assert.equal(calls[0].config.temperature, undefined);
-  process.env.GEMINI_MODEL = "gemini-2.5-flash";
+  process.env.GEMINI_MODEL = "gemini-3.8-flash";
   await generateText({ prompt: "x", deadline: Date.now() + 5000 });
   delete process.env.GEMINI_MODEL;
-  assert.deepEqual(calls[1].config.thinkingConfig, { thinkingBudget: 0 });
+  assert.deepEqual(calls[1].config.thinkingConfig, { thinkingLevel: "low" });
   await generateText({ prompt: "x" });
   assert.equal(calls[2].config.thinkingConfig, undefined);
   assert.equal(calls[2].config.temperature, 0.7);

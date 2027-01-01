@@ -186,9 +186,8 @@ async function geminiCandidates(key: string, opts: GenerateOpts): Promise<string
   const lites = discovered.filter((n) => n.includes("lite"));
   const ordered = [
     ...(cachedGeminiModel ? [cachedGeminiModel] : []),
-    flashes[0],
-    // มีคนรอ: ถ้ารุ่นใหม่สุดช้า ใช้ 2.5 ที่ปิดการคิดได้ ดีกว่ารอรุ่นที่ต้องคิดอีกตัว
-    opts.deadline ? "gemini-2.5-flash" : flashes[1],
+    // มีคนรอ: เริ่มที่ 2.5 ที่ปิดการคิดได้ วัดจริงตอบราว 1 วินาที ส่วนรุ่นใหม่สุดช้าเกิน 12 วินาทีบ่อย
+    ...(opts.deadline ? ["gemini-2.5-flash", flashes[0]] : [flashes[0], flashes[1]]),
     lites[0], // เผื่อ flash โหลดเต็ม → flash-lite มักว่างกว่า
     ...GEMINI_FALLBACK_MODELS,
   ].filter(Boolean) as string[];
