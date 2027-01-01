@@ -465,7 +465,7 @@ export interface JobApproval {
   id: string;
   ref: number;
   job_id: string;
-  gate: "factory" | "shipping";
+  gate: "factory" | "shipping" | "accounting";
   is_test: boolean;
   status: "pending" | "approved" | "sent_back" | "closed";
   shown_key: string | null;
@@ -475,6 +475,18 @@ export interface JobApproval {
   decided_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface OwnerTask {
+  id: string;
+  ref: number;
+  kind: "expense" | "post";
+  payload: Record<string, unknown>;
+  is_test: boolean;
+  status: "pending" | "approved" | "cancelled";
+  source_id: string | null;
+  created_at: string;
+  decided_at: string | null;
 }
 
 export interface ChatConversation {
@@ -624,6 +636,7 @@ export type Database = {
       quotations: TableDef<Quotation, QuotationsRelationships>;
       chat_bot_settings: TableDef<ChatBotSettings>;
       job_approvals: TableDef<JobApproval>;
+      owner_tasks: TableDef<OwnerTask>;
       chat_conversations: TableDef<ChatConversation>;
       chat_messages: TableDef<ChatMessageRow>;
     };

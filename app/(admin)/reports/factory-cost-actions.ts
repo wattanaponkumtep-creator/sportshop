@@ -1,5 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { notifyApprovals } from "@/lib/approvals/store";
 import { createClient } from "@/lib/supabase/server";
 
 const AUTO_TAG = "[ค่าผลิตอัตโนมัติ]";
@@ -48,6 +50,7 @@ export async function markFactoryCostPaid(jobId: string) {
     });
   }
 
+  after(() => notifyApprovals(jobId));
   revalidatePath("/reports/factory-payables");
   revalidatePath("/reports/finance");
   revalidatePath(`/jobs/${jobId}`);

@@ -3,8 +3,9 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage, showLineLoading } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
-import { createStore, ownerIds } from "@/lib/approvals/store";
-import { isApprovalText, ownerCommand, type Message } from "@/lib/approvals/core";
+import { createStore, notifyApprovals, ownerIds, writePost } from "@/lib/approvals/store";
+import { handleOwner, isOwnerText } from "@/lib/approvals/departments";
+import type { Message } from "@/lib/approvals/core";
 
 export const maxDuration = 60;
 
@@ -95,13 +96,15 @@ async function runChatbot(event: LineEvent) {
     const pushed = await pushLineMessage(userId, messages);
     if (!pushed.ok) throw new Error(pushed.error);
   };
-  // คำสั่งอนุมัติงานของเจ้าของร้าน ข้อความอื่นทั้งหมดไปที่บอทขายเหมือนเดิม
+  // คำสั่งถึงแต่ละฝ่ายและการอนุมัติของเจ้าของร้าน ข้อความอื่นทั้งหมดไปที่บอทขายเหมือนเดิม
   const text = event.message.type === "text" ? event.message.text ?? "" : "";
-  if (isApprovalText(text)) {
+  if (isOwnerText(text)) {
     let owner = false;
     try {
       owner = (await ownerIds()).includes(userId);
-      if (owner && (await ownerCommand(text, createStore(), sendOwner))) return;
+      if (owner && (await handleOwner(text, event.message.id, createStore(), {
+        reply: sendOwner, typing: () => showLineLoading(userId), write: writePost, jobChanged: notifyApprovals,
+      }))) return;
     } catch (e) {
       console.error("[approvals] line", e instanceof Error ? e.message : e);
       if (owner) {

@@ -3,7 +3,8 @@ import "server-only";
 import { createServiceClient } from "@/lib/supabase/server";
 import { pushLineMessage } from "@/lib/line/client";
 import { summarizeJobPayments } from "@/lib/jobs/payment-status";
-import { announceReady, meeting, type JobBrief, type JobFacts, type Message, type Mode, type Row, type Store } from "./core";
+import { generateText } from "@/lib/ai/generate";
+import { announceReady, bangkokDate, meeting, type JobBrief, type JobFacts, type Message, type Mode, type Row, type Store, type Task } from "./core";
 
 function must<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
@@ -25,12 +26,14 @@ type FactsRow = BriefRow & {
   job_line_items: { product_type: string | null; collar_type: string | null; description: string | null; quantity: number; position: number }[];
   mockups: { id: string; status: string; version: number }[];
   factory_jobs: { portal_token: string | null }[];
+  expenses: { category: string; amount: number }[];
 };
 type ApprovalRow = {
   id: string; ref: number; job_id: string; gate: Row["gate"]; status: Row["status"];
   shown_key: string | null; shown_complete: boolean; core_key: string | null; reason: string | null;
 };
 
+const TASK = "id, ref, kind, payload, status";
 const BRIEF = "job_code, job_label, status, quantity, due_date, sale_price, discount, customer_shipping_fee, cost, factory_cost_paid_at, payments(type, amount)";
 
 function toBrief(r: BriefRow): JobBrief {
@@ -57,6 +60,7 @@ function toFacts(r: FactsRow): JobFacts {
     },
     approvedMockupId: mockup?.id ?? null, receivedChecked: !!r.received_check_at,
     options: r.production_options ?? [],
+    expenses: r.expenses.filter((e) => e.category !== "factory").map((e) => ({ category: e.category, amount: Number(e.amount) })),
     lines: [...r.job_line_items].sort((a, b) => a.position - b.position).filter((l) => l.quantity > 0)
       .map((l) => `${[l.product_type, l.collar_type, l.description].filter((x) => x?.trim()).join(" ") || "เสื้อ"} ${l.quantity} ตัว`),
     portalToken: r.factory_jobs.find((f) => f.portal_token)?.portal_token ?? null,
@@ -73,13 +77,14 @@ export function createStore(): Store {
     },
     async setMode(mode) {
       must(await db.from("job_approvals").delete().eq("is_test", true).select("id"));
+      must(await db.from("owner_tasks").delete().eq("is_test", true).select("id"));
       must(await db.from("chat_bot_settings").update({ approvals_mode: mode } as never).eq("id", 1).select("id"));
     },
     async jobs(statuses) {
       const rows = must(await db.from("jobs").select(`id, ${BRIEF}, delivery_method, delivery_address, sheet_url, received_check_at, production_options,
         customers(name), job_items(name, number, size, note, item_type, quantity),
         job_line_items(product_type, collar_type, description, quantity, position),
-        mockups(id, status, version), factory_jobs(portal_token)`).in("status", statuses as never));
+        mockups(id, status, version), factory_jobs(portal_token), expenses(category, amount)`).in("status", statuses as never));
       return ((rows ?? []) as unknown as FactsRow[]).map(toFacts);
     },
     async briefs() {
@@ -123,9 +128,68 @@ export function createStore(): Store {
       const { error } = await db.from("job_timeline").insert({ job_id: jobId, event_type: "ceo_approval", description } as never);
       if (error) console.error("[approvals] timeline", error.message);
     },
+    async tasks(test) {
+      return (must(await db.from("owner_tasks").select(TASK).eq("is_test", test).eq("status", "pending").order("ref")) ?? []) as unknown as Task[];
+    },
+    async task(ref, test) {
+      return must(await db.from("owner_tasks").select(TASK).eq("is_test", test).eq("ref", ref).maybeSingle()) as unknown as Task | null;
+    },
+    async addTask(t, test, sourceId) {
+      const { data, error } = await db.from("owner_tasks").insert({ kind: t.kind, payload: t.payload, is_test: test, source_id: sourceId } as never).select(TASK).single();
+      if (error?.code === "23505") return null;
+      if (error) throw new Error(error.message);
+      return data as unknown as Task;
+    },
+    async saveTask(id, p) {
+      const patch = { ...p, ...(p.status ? { decided_at: new Date().toISOString() } : {}) };
+      const rows = must(await db.from("owner_tasks").update(patch as never).eq("id", id).eq("status", "pending").select("id"));
+      return (rows ?? []).length > 0;
+    },
+    async recordExpense(id, e) {
+      // ใช้ id ของเรื่องเป็น id ของรายจ่าย กดซ้ำหรือล้มกลางทางจึงไม่ลงซ้ำ
+      const exists = must(await db.from("expenses").select("id").eq("id", id).maybeSingle());
+      const factory = e.category === "factory" && e.jobId;
+      if (!exists) {
+        if (factory) {
+          const job = must(await db.from("jobs").select("factory_cost_paid_at").eq("id", e.jobId!).maybeSingle()) as { factory_cost_paid_at: string | null } | null;
+          if (job?.factory_cost_paid_at) return "already_paid";
+        }
+        const { error } = await db.from("expenses").insert({
+          id, category: e.category, amount: e.amount, paid_at: e.paidAt, job_id: e.jobId,
+          // ป้ายเดียวกับปุ่มในเว็บ เพื่อให้กดยกเลิกการจ่ายในเว็บแล้วรายการนี้ถูกลบด้วย
+          note: factory ? `[ค่าผลิตอัตโนมัติ] ${e.note}` : e.note,
+        } as never);
+        if (error && error.code !== "23505") throw new Error(error.message);
+      }
+      if (factory) must(await db.from("jobs").update({ factory_cost_paid_at: e.paidAt } as never).eq("id", e.jobId!).is("factory_cost_paid_at", null).select("id"));
+      return "ok";
+    },
+    async findJobs(code) {
+      const rows = (must(await db.from("jobs").select("id, job_code, job_label, status, cost, factory_cost_paid_at").neq("status", "cancelled")
+        .ilike(code.startsWith("SP") ? "job_code" : "job_label", code)) ?? []) as unknown as
+        { id: string; job_code: string; job_label: string | null; status: string; cost: number; factory_cost_paid_at: string | null }[];
+      return rows.map((j) => ({ id: j.id, code: j.job_code, label: j.job_label?.trim() || null, status: j.status, cost: Number(j.cost), factoryPaid: !!j.factory_cost_paid_at }));
+    },
+    async monthMoney() {
+      const from = `${bangkokDate(new Date()).slice(0, 7)}-01T00:00:00+07:00`;
+      const pays = (must(await db.from("payments").select("type, amount").gte("paid_at", from)) ?? []) as unknown as { type: string; amount: number }[];
+      const exps = (must(await db.from("expenses").select("category, amount").gte("paid_at", from)) ?? []) as unknown as { category: string; amount: number }[];
+      const by = new Map<string, number>();
+      for (const e of exps) by.set(e.category, (by.get(e.category) ?? 0) + Number(e.amount));
+      return {
+        income: pays.reduce((n, p) => n + (p.type === "refund" ? -1 : 1) * Number(p.amount), 0),
+        spent: [...by].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
+      };
+    },
     now: () => new Date(),
     siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""),
   };
+}
+
+export async function writePost(system: string, prompt: string): Promise<string> {
+  const r = await generateText({ system, prompt, maxTokens: 2048, temperature: 0.7, prefer: "anthropic", deadline: Date.now() + 40_000 });
+  if (!r.ok) throw new Error(r.error);
+  return r.text;
 }
 
 export async function ownerIds(): Promise<string[]> {
