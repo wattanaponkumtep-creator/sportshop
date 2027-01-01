@@ -13,6 +13,11 @@ export type PagePlan =
   | { do: "owner"; psid: string; mid: string; text: string }
   | { do: "customer"; psid: string; mid: string; kind: string; text: string; imageUrls: string[] };
 
+/** เพจ PUA SPORT sattahip (เลขสาธารณะ) แอปอาจผูกเพจอื่นของเจ้าของไว้ด้วย จึงรับเฉพาะเพจนี้ */
+export const PAGE_ID = process.env.FB_PAGE_ID?.trim() || "437340089456685";
+export const shopEvents = (entry: { id?: string; messaging?: PageEvent[] }[] = []) =>
+  entry.filter((e) => String(e.id) === PAGE_ID).flatMap((e) => e.messaging ?? []);
+
 /** ระหว่างลองต่อเพจ ตอบเฉพาะคนที่พิมพ์คำนี้ตรงตัว ลูกค้าคนอื่นยังคุยกับ AI ของ Meta ตามเดิม */
 export const PROBE_WORD = "ทดสอบต่อเพจ";
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isFacebookImage, planPageEvent, PROBE_WORD, type PageEvent } from "../lib/chatbot/messenger-events";
+import { isFacebookImage, PAGE_ID, planPageEvent, PROBE_WORD, shopEvents, type PageEvent } from "../lib/chatbot/messenger-events";
 
 const ev = (message: PageEvent["message"]): PageEvent => ({ sender: { id: "u1" }, recipient: { id: "r1" }, message: { mid: "m1", ...message } });
 
@@ -21,6 +21,12 @@ test("เปิดจริง: แยกลูกค้า ร้านตอ�
   const s = plan({ attachments: [{ type: "image", payload: { url, sticker_id: 1 } }] });
   assert.ok(s.do === "customer" && s.kind === "sticker" && !s.imageUrls.length);
   assert.equal(planPageEvent({ sender: { id: "u1" } }, true, "9").do, "ignore");
+});
+
+test("รับเฉพาะเพจ PUA SPORT แม้แอปผูกเพจอื่นไว้", () => {
+  const e = ev({ text: PROBE_WORD });
+  assert.deepEqual(shopEvents([{ id: "102117695063807", messaging: [e] }, { messaging: [e] }]), []);
+  assert.deepEqual(shopEvents([{ id: PAGE_ID, messaging: [e] }]), [e]); assert.deepEqual(shopEvents(), []);
 });
 
 test("โหลดรูปจาก Facebook เท่านั้น", () => {

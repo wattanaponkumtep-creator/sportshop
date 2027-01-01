@@ -1,8 +1,8 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound, ownerRepliedElsewhere } from "@/lib/chatbot/engine";
-import { planPageEvent, type PageEvent } from "@/lib/chatbot/messenger-events";
-import { sendMessenger, verifyMessengerSignature } from "@/lib/chatbot/messenger";
+import { planPageEvent, shopEvents, type PageEvent } from "@/lib/chatbot/messenger-events";
+import { checkFacebookSetup, sendMessenger, verifyMessengerSignature } from "@/lib/chatbot/messenger";
 
 export const maxDuration = 60;
 
@@ -11,6 +11,7 @@ export async function GET(request: NextRequest) {
   const p = request.nextUrl.searchParams;
   const token = process.env.FB_VERIFY_TOKEN?.trim();
   if (token && p.get("hub.mode") === "subscribe" && p.get("hub.verify_token") === token) {
+    after(async () => console.log("[messenger] setup", await checkFacebookSetup()));
     return new NextResponse(p.get("hub.challenge") ?? "");
   }
   return new NextResponse("Forbidden", { status: 403 });
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest) {
   if (!verifyMessengerSignature(raw, request.headers.get("x-hub-signature-256"))) {
     return new NextResponse("Invalid signature", { status: 401 });
   }
-  let body: { object?: string; entry?: { messaging?: PageEvent[] }[] };
+  let body: { object?: string; entry?: { id?: string; messaging?: PageEvent[] }[] };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
   }
   if (body.object !== "page") return NextResponse.json({ ok: true });
 
-  const events = (body.entry ?? []).flatMap((e) => e.messaging ?? []);
+  const events = shopEvents(body.entry);
   // ยังไม่ตั้ง FB_BOT_MODE=on = ลองต่อเพจ ตอบเฉพาะคำทดสอบ
   const live = process.env.FB_BOT_MODE?.trim() === "on";
   after(() => Promise.all(events.map(async (ev) => {

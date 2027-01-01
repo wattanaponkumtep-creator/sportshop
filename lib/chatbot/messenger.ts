@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { isFacebookImage } from "./messenger-events";
+import { isFacebookImage, PAGE_ID } from "./messenger-events";
 
 // ต้องตั้ง: FB_PAGE_ACCESS_TOKEN, FB_APP_SECRET, FB_APP_ID, FB_VERIFY_TOKEN และ FB_BOT_MODE=on เมื่อพร้อมให้บอทตอบลูกค้าเพจ
 const GRAPH = `https://graph.facebook.com/${process.env.FB_GRAPH_VERSION?.trim() || "v26.0"}`;
@@ -16,14 +16,13 @@ export function verifyMessengerSignature(body: string, header: string | null): b
 
 /** ส่งข้อความหาลูกค้า (ได้ภายใน 24 ชม. หลังลูกค้าทักล่าสุด) คืนข้อความผิดพลาดหรือ null */
 export async function sendMessenger(psid: string, texts: string[], imageUrls: string[] = []): Promise<string | null> {
-  const page = process.env.FB_PAGE_ID?.trim() || "me"; // token ของเพจระบุเพจอยู่แล้ว
   const token = process.env.FB_PAGE_ACCESS_TOKEN?.trim();
   if (!token) return "ยังไม่ได้ตั้งค่า Facebook";
   const messages: Record<string, unknown>[] = imageUrls.map((url) => ({ attachment: { type: "image", payload: { url } } }));
   for (const text of texts) for (let i = 0; i < text.length; i += MAX_TEXT) messages.push({ text: text.slice(i, i + MAX_TEXT) });
   for (const message of messages) {
     try {
-      const res = await fetch(`${GRAPH}/${page}/messages`, {
+      const res = await fetch(`${GRAPH}/${PAGE_ID}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ recipient: { id: psid }, messaging_type: "RESPONSE", message }),
@@ -43,4 +42,23 @@ export async function getFacebookImage(url: string): Promise<{ body: ArrayBuffer
   const type = res.headers.get("content-type")?.split(";")[0] ?? "";
   if (!res.ok || !/^image\/(png|jpe?g)$/.test(type)) return null;
   return { body: await res.arrayBuffer(), type };
+}
+
+/** ตรวจค่าที่ตั้งใน Vercel ตอนผูก webhook คืนเฉพาะผล ไม่มีค่าลับ */
+export async function checkFacebookSetup(): Promise<string> {
+  const env = (k: string) => process.env[k]?.trim();
+  const missing = ["FB_APP_ID", "FB_APP_SECRET", "FB_PAGE_ACCESS_TOKEN"].filter((k) => !env(k));
+  if (missing.length) return `ยังไม่ได้ตั้ง ${missing.join(", ")}`;
+  const get = async (path: string, token: string) => {
+    try {
+      const res = await fetch(`${GRAPH}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) });
+      const body = (await res.json()) as { id?: string; error?: { code?: number } };
+      return body.id ?? `error ${body.error?.code ?? res.status}`;
+    } catch { return "ติดต่อไม่ได้"; }
+  };
+  const [page, app] = await Promise.all([
+    get("me?fields=id", env("FB_PAGE_ACCESS_TOKEN")!),
+    get(`${env("FB_APP_ID")}?fields=id`, `${env("FB_APP_ID")}|${env("FB_APP_SECRET")}`),
+  ]);
+  return `token เพจ: ${page === PAGE_ID ? "ถูกเพจ" : `ไม่ตรง (${page})`} / app id และ secret: ${app === env("FB_APP_ID") ? "ถูก" : `ไม่ถูก (${app})`}`;
 }
