@@ -91,7 +91,8 @@ async function report(dept: Dept, s: Store, test: boolean): Promise<{ messages: 
     const sales = await s.sales();
     return { shown: none, messages: [text([
       `${tag}ฝ่ายขาย`,
-      `รอคุณตอบ ${sales.waitingReply} คน`, `รอคุณออกแบบ ${sales.designing} คน`, `ส่งสลิปแล้ว รอเช็กเงิน ${sales.slips} คน`,
+      `รอคุณตอบ ${sales.waitingReply} คน`, `รอคุณออกแบบ ${sales.designing} คน`, ...sales.designs.slice(0, 10).map((x) => `• ${x}`), `ส่งสลิปแล้ว รอเช็กเงิน ${sales.slips} คน`,
+      ...(sales.questions.length ? ["", "เรื่องที่บอทปรึกษาคุณ", ...sales.questions.slice(0, 10), "ตอบ พิมพ์: ตอบ เลขลูกค้า ข้อความ"] : []),
       "", "พิมพ์ คำสั่ง เพื่อดูวิธีตอบลูกค้า ส่งแบบ และรับเงิน",
     ].join("\n"))] };
   }

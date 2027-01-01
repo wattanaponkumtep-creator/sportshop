@@ -14,22 +14,22 @@ export function verifyMessengerSignature(body: string, header: string | null): b
 }
 
 /** ส่งข้อความหาลูกค้า (ได้ภายใน 24 ชม. หลังลูกค้าทักล่าสุด) คืนข้อความผิดพลาดหรือ null */
-export async function sendMessenger(psid: string, texts: string[]): Promise<string | null> {
+export async function sendMessenger(psid: string, texts: string[], imageUrls: string[] = []): Promise<string | null> {
   const page = process.env.FB_PAGE_ID?.trim();
   const token = process.env.FB_PAGE_ACCESS_TOKEN?.trim();
   if (!page || !token) return "ยังไม่ได้ตั้งค่า Facebook";
-  for (const text of texts) {
-    for (let i = 0; i < text.length; i += MAX_TEXT) {
-      try {
-        const res = await fetch(`${GRAPH}/${page}/messages`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ recipient: { id: psid }, messaging_type: "RESPONSE", message: { text: text.slice(i, i + MAX_TEXT) } }),
-        });
-        if (!res.ok) return `Facebook ตอบ ${res.status}: ${(await res.text()).slice(0, 200)}`;
-      } catch (e) {
-        return e instanceof Error ? e.message : "ส่งไม่สำเร็จ";
-      }
+  const messages: Record<string, unknown>[] = imageUrls.map((url) => ({ attachment: { type: "image", payload: { url } } }));
+  for (const text of texts) for (let i = 0; i < text.length; i += MAX_TEXT) messages.push({ text: text.slice(i, i + MAX_TEXT) });
+  for (const message of messages) {
+    try {
+      const res = await fetch(`${GRAPH}/${page}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ recipient: { id: psid }, messaging_type: "RESPONSE", message }),
+      });
+      if (!res.ok) return `Facebook ตอบ ${res.status}: ${(await res.text()).slice(0, 200)}`;
+    } catch (e) {
+      return e instanceof Error ? e.message : "ส่งไม่สำเร็จ";
     }
   }
   return null;

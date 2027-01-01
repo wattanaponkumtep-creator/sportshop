@@ -31,7 +31,7 @@ export type JobRef = { id: string; code: string; label: string | null; status: s
 export type MonthMoney = { income: number; spent: { category: string; amount: number }[] };
 /** งานทุกงานแบบย่อ ใช้สรุปประชุม */
 export type JobBrief = Pick<JobFacts, "code" | "label" | "status" | "quantity" | "dueDate" | "net" | "paid" | "cost" | "factoryPaid">;
-export type SalesSummary = { waitingReply: number; designing: number; slips: number };
+export type SalesSummary = { waitingReply: number; designing: number; slips: number; questions: string[]; designs: string[] };
 
 export type Flex = { type: "flex"; altText: string; contents: Record<string, unknown> };
 export type Message = { type: "text"; text: string } | Flex;
@@ -298,7 +298,7 @@ export async function meeting(s: Store, test: boolean): Promise<{ messages: Mess
 
   const salesBits = [
     sales.waitingReply && `รอคุณตอบ ${sales.waitingReply} คน`,
-    sales.designing && `รอคุณออกแบบ ${sales.designing} คน`,
+    sales.designing && `รอคุณออกแบบ ${sales.designing} คน (${sales.designs.slice(0, 5).join(", ")})`,
     sales.slips && `ส่งสลิปแล้ว รอเช็กเงิน ${sales.slips} คน`,
   ].filter(Boolean);
   const body = [

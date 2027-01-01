@@ -477,6 +477,17 @@ export interface JobApproval {
   updated_at: string;
 }
 
+export interface ChatImage {
+  id: string;
+  source_id: string;
+  role: "owner" | "customer";
+  conversation_id: string | null;
+  url: string;
+  preview_url: string;
+  used_at: string | null;
+  created_at: string;
+}
+
 export interface OwnerTask {
   id: string;
   ref: number;
@@ -502,6 +513,10 @@ export interface ChatConversation {
   quotation_id: string | null;
   last_alert_at: string | null;
   owner_cleared: boolean;
+  /** มีหลังรัน migration 0047 */
+  pending?: { kind: "ask" | "ai" | "hold" | "rush" | "price"; q: string }[];
+  design_since?: string | null;
+  design_chased_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -637,6 +652,7 @@ export type Database = {
       chat_bot_settings: TableDef<ChatBotSettings>;
       job_approvals: TableDef<JobApproval>;
       owner_tasks: TableDef<OwnerTask>;
+      chat_images: TableDef<ChatImage>;
       chat_conversations: TableDef<ChatConversation>;
       chat_messages: TableDef<ChatMessageRow>;
     };

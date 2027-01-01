@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 
 const LINE_API_BASE = "https://api.line.me/v2/bot";
 
+export type QuickReply = { items: { type: "action"; action: { type: "message"; label: string; text: string } }[] };
 export type LineMessage =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; quickReply?: QuickReply }
+  | { type: "image"; originalContentUrl: string; previewImageUrl: string }
   | { type: "sticker"; packageId: string; stickerId: string }
   | { type: "flex"; altText: string; contents: Record<string, unknown> };
 
@@ -63,6 +65,22 @@ export async function replyLineMessage(replyToken: string, messages: LineMessage
     return res.ok ? { ok: true } : { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Unknown error" };
+  }
+}
+
+/** ดาวน์โหลดรูปที่ส่งมาในแชท (LINE เก็บไว้ชั่วคราว ต้องโหลดตอนได้รับ) */
+export async function getLineImage(messageId: string, preview = false): Promise<{ body: ArrayBuffer; type: string } | null> {
+  const token = getEnv("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) return null;
+  try {
+    const res = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(messageId)}/content${preview ? "/preview" : ""}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) { console.error("[line] image", res.status); return null; }
+    return { body: await res.arrayBuffer(), type: res.headers.get("content-type")?.split(";")[0] ?? "image/jpeg" };
+  } catch (err) {
+    console.error("[line] image", err instanceof Error ? err.message : err);
+    return null;
   }
 }
 

@@ -21,7 +21,8 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     settings: { mode, ownerLineIds: [OWNER], enabledAt: null } as Settings,
     script: [] as (Partial<BotReply> | string | Error)[],
     sent: [] as string[], owner: [] as string[], pushed: [] as string[], quotes: 0, llmCalls: 0, bank: "ธนาคารทดสอบ 000" as string | null,
-    convs, onLlm: null as null | (() => Promise<void>),
+    convs, now: NOW, images: [] as { id: string; url: string; preview: string; messageId: string; conv: string | null; role: string; used: boolean }[],
+    ownerImages: 0, pushedTo: [] as string[], pushError: null as string | null, buttons: [] as string[], onLlm: null as null | (() => Promise<void>),
   };
   const get = (id: string) => convs.find((c) => c.id === id)!;
   const d: Deps = {
@@ -38,7 +39,7 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     async conversation(channel, externalId) {
       let c = convs.find((x) => x.externalId === externalId && x.channel === channel);
       if (!c) {
-        c = { id: `c${convs.length + 1}`, ref: convs.length + 1, channel, externalId, name: "ก", mode: existing.includes(externalId) ? "human" : "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, quotationId: null, lastAlertAt: null, ownerCleared: false };
+        c = { id: `c${convs.length + 1}`, ref: convs.length + 1, channel, externalId, name: "ก", mode: existing.includes(externalId) ? "human" : "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, quotationId: null, lastAlertAt: null, ownerCleared: false, pending: [], designSince: null, designChasedAt: null };
         convs.push(c);
       }
       return { ...c };
@@ -55,14 +56,26 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     history: async (c) => msgs.filter((m) => m.conv === c).map((m) => ({ role: m.role === "customer" ? "user" as const : "assistant" as const, text: m.body })),
     saveQuotation: async () => { w.quotes++; return { id: "q1", code: "QT700001" }; },
     noteQuotation: async () => {}, bankInfo: async () => w.bank,
-    push: async (_c, t) => { w.pushed.push(...t); return null; },
-    notifyOwner: async (_s, t) => { w.owner.push(t); },
-    resetConversation: async (id) => { Object.assign(get(id), { mode: "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null }); },
-    wait: async () => {}, now: () => NOW, siteUrl: "https://x",
+    push: async (c, t, im = []) => {
+      if (w.pushError) return w.pushError;
+      w.pushed.push(...t); w.pushedTo.push(`${c.ref}:${im.map((i) => i.id).join("+")}`); return null;
+    },
+    notifyOwner: async (_s, t, im = []) => { w.owner.push(t); w.ownerImages += im.length; },
+    saveImage: async (id, conv) => {
+      if (w.images.some((i) => i.messageId === id)) return "duplicate";
+      w.images.push({ id, url: id, preview: id, messageId: id, conv, role: conv ? "customer" : "owner", used: false }); return "ok";
+    },
+    waitingDesigns: async () => w.images.filter((i) => i.role === "owner" && !i.used),
+    claimDesigns: async (ids, conv) => { const x = w.images.filter((i) => ids.includes(i.id) && !i.used); x.forEach((i) => { i.used = true; i.conv = conv; }); return x; },
+    releaseDesigns: async (ids) => { w.images.filter((i) => ids.includes(i.id)).forEach((i) => { i.used = false; }); },
+    takeCustomerImages: async (conv) => { const x = w.images.filter((i) => i.role === "customer" && i.conv === conv && !i.used); x.forEach((i) => { i.used = true; }); return x; },
+    openDesigns: async () => convs.filter((c) => ["designing", "design_review"].includes(c.stage)).map((c) => ({ ...c })),
+    resetConversation: async (id) => { Object.assign(get(id), { mode: "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, pending: [] }); },
+    wait: async () => {}, now: () => w.now, siteUrl: "https://x",
   };
   let n = 0;
   const say = (text: string, from = "Ucust", kind = "text", id = `m${++n}`) =>
-    handleInbound({ channel: "line", externalId: from, messageId: id, kind, text, reply: async (t) => { w.sent.push(...t); } }, d);
+    handleInbound({ channel: "line", externalId: from, messageId: id, kind, text, reply: async (t, b = []) => { w.sent.push(...t); w.buttons = b.map((x) => x.text); } }, d);
   return { w, d, say };
 }
 
@@ -120,7 +133,7 @@ test("ขายจนจบ: สรุปราคา → ยืนยัน →
   assert.equal(w.convs[0].stage, "designing");
   assert.doesNotMatch(w.sent.join(), /ธนาคารทดสอบ/); // ยังไม่ขอเงินก่อนอนุมัติแบบ
   assert.match(w.owner.at(-1)!, /QT700001[\s\S]*quotations\/q1/);
-  assert.match(w.owner.at(-1)!, /ส่งแบบ 1/);
+  assert.match(w.owner.at(-1)!, /ส่งรูปมาในแชทนี้/);
   // อนุมัติก่อนเห็นแบบไม่นับ และรูประหว่างออกแบบไม่ใช่สลิป
   w.script = [{ design_approved: true }];
   await say("โอเค"); await say("", "Ucust", "image");
@@ -165,12 +178,11 @@ test("ยืนยันพร้อมเปลี่ยนจำนวน ต�
   assert.equal(w.quotes, 1);
 });
 
-test("ส่งต่อเจ้าของ แล้วบอทเงียบ จนเจ้าของสั่งต่อ", async () => {
+test("ลูกค้าร้องเรียนหรือขอคุยกับคน บอทหยุด จนเจ้าของสั่งต่อ", async () => {
   const { w, say } = world();
-  w.script = [{ order: order({ items: [item("คอลูกฟูก", 30)] }) }, { order: order({ items: [item("คอลูกฟูก", 30)] }) }];
-  await say("คอลูกฟูก 30 ตัว");
+  w.script = [{ owner: "takeover", owner_reason: "เสื้อพิมพ์ผิด" }, {}];
+  await say("เสื้อพิมพ์ผิด");
   assert.equal(w.convs[0].mode, "human");
-  assert.match(w.owner[0], /คอลูกฟูก/);
   const before = w.sent.length;
   await say("ยังไงครับ");
   assert.equal(w.sent.length, before);
@@ -180,7 +192,24 @@ test("ส่งต่อเจ้าของ แล้วบอทเงีย�
   assert.equal(w.convs[0].mode, "bot");
 });
 
-test("งานด่วนและ AI ล่มหรือบอกราคาเอง ส่งต่อเจ้าของ", async () => {
+test("แบบที่ไม่มีราคา: ถามเจ้าของครั้งเดียว แล้วบอทคุยต่อ", async () => {
+  const { w, say } = world();
+  const odd = { order: order({ items: [item("คอลูกฟูก", 30)] }) };
+  w.script = [odd, { ...odd, reply: "ยังเช็กให้อยู่ครับ" }];
+  await say("คอลูกฟูก 30 ตัว");
+  assert.match(w.owner[0], /ขอปรึกษา: [\s\S]*คอลูกฟูก/);
+  await say("ยังไงครับ");
+  assert.equal(w.sent.at(-1), "ยังเช็กให้อยู่ครับ");
+  assert.equal(w.owner.length, 1);
+  // เปลี่ยนเป็นแบบที่มีราคา ไม่ต้องรอเจ้าของแล้ว
+  w.script = [{ order: order(FULL) }];
+  await say("งั้นเอาคอกลม 15 ตัว");
+  assert.equal(w.convs[0].pending.length, 0);
+  await say("ยืนยัน");
+  assert.equal(w.quotes, 1);
+});
+
+test("งานด่วนและ AI ล่มหรือบอกราคาเอง ถามเจ้าของโดยบอทไม่หยุด", async () => {
   for (const script of [
     [{ order: order({ ...FULL, needed_by: "2027-01-08" }) }],
     [new Error("quota")],
@@ -190,10 +219,57 @@ test("งานด่วนและ AI ล่มหรือบอกราค�
     const { w, say } = world();
     w.script = script;
     await say("x");
-    assert.equal(w.convs[0].mode, "human");
+    assert.equal(w.convs[0].mode, "bot");
+    assert.equal(w.convs[0].pending.length, 1);
     assert.equal(w.owner.length, 1);
     assert.doesNotMatch(w.sent.join(), /100 บาท/);
+    w.script = [{ reply: "มาแล้วครับ", order: order({ ...FULL, needed_by: "2027-01-08" }) }];
+    await say("y");
+    assert.ok(w.sent.length > 1);
   }
+});
+
+test("มีเรื่องที่เจ้าของต้องตัดสิน: คำว่า ยืนยัน และ อนุมัติแบบ ไม่ข้ามไป", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order(FULL) }, { reply: "ขอถามเจ้าของให้ครับ", order: order(FULL), owner: "hold", owner_reason: "ขอลดเหลือตัวละ 150" }];
+  await say("a"); await say("ลดอีกได้ไหม");
+  await say("ยืนยัน"); await say("ยืนยัน");
+  assert.equal(w.convs[0].stage, "selling"); assert.equal(w.quotes, 0);
+  assert.match(w.sent.at(-1)!, /ขอเช็กเรื่องที่ค้าง/);
+  // เจ้าของให้ราคาพิเศษ บอทยังไม่ปิดด้วยราคาตาราง
+  await say("ตอบ 1 ลดให้ตัวละ 170 บาทครับ", OWNER);
+  assert.match(w.sent.at(-1)!, /ไม่ปิดออเดอร์นี้เอง/);
+  await say("ยืนยัน"); assert.equal(w.quotes, 0);
+  // เจ้าของตอบปฏิเสธส่วนลด ขายราคาเดิมต่อได้
+  w.convs[0].pending = [{ kind: "hold", q: "ขอลด" }];
+  await say("ตอบ 1 ลดไม่ได้จริงๆ ครับ", OWNER);
+  assert.equal(w.convs[0].pending.length, 0);
+  await say("ยืนยัน"); assert.equal(w.quotes, 1);
+
+  await say("ส่งแบบ 1", OWNER);
+  w.convs[0].pending = [{ kind: "hold", q: "โลโก้สโมสร" }];
+  await say("อนุมัติแบบ"); assert.equal(w.convs[0].stage, "design_review");
+  await say("ต่อ 1", OWNER); assert.match(w.pushed.at(-1)!, /อนุมัติแบบ/);
+  await say("อนุมัติแบบ"); assert.equal(w.convs[0].stage, "awaiting_deposit");
+});
+
+test("งานด่วนที่เจ้าของรับแล้ว ถ้าเร่งวันหรือเพิ่มจำนวนต้องถามใหม่", async () => {
+  for (const [change, asks] of [[{ needed_by: "2027-01-05" }, 2], [{ items: [item("คอกลม", 40)] }, 2], [{ team_name: "ทีมใหม่" }, 1]] as [Partial<Order>, number][]) {
+    const { w, say } = world();
+    const rush = { ...FULL, needed_by: "2027-01-08" };
+    w.script = [{ order: order(rush) }, { order: order({ ...rush, ...change }) }];
+    await say("a"); await say("ต่อ 1", OWNER); await say("b");
+    assert.equal(w.owner.filter((t) => /ขอปรึกษา: งานด่วน/.test(t)).length, asks);
+  }
+});
+
+test("ตอบ งานด่วน ไม่ถือว่ารับงาน จนพิมพ์ ต่อ", async () => {
+  const { w, say } = world();
+  const rush = order({ ...FULL, needed_by: "2027-01-08" });
+  w.script = [{ order: rush }, { order: rush, attach: ["quote"] }, { order: rush, customer_confirmed: true }];
+  await say("a"); await say("ตอบ 1 ขอเช็กโรงงานก่อนครับ", OWNER);
+  await say("b"); assert.doesNotMatch(w.sent.at(-1)!, /ตอบ ยืนยัน/);
+  await say("ยืนยัน"); assert.equal(w.quotes, 0);
 });
 
 test("ถามเรื่องที่ไม่รู้: แจ้งเจ้าของแต่ขายต่อ และเจ้าของตอบผ่านบอทได้", async () => {
@@ -204,6 +280,7 @@ test("ถามเรื่องที่ไม่รู้: แจ้งเจ
   assert.match(w.owner[0], /ตอบ 1/);
   await say("ตอบ 1 ใส่สบายครับ", OWNER);
   assert.deepEqual(w.pushed, ["ใส่สบายครับ"]);
+  assert.equal(w.convs[0].pending.length, 0);
 });
 
 test("ปิด ทดสอบ เปิด และลูกค้าสั่งคำสั่งเจ้าของไม่ได้", async () => {
@@ -254,7 +331,7 @@ test("ไม่มีเลขบัญชีร้าน ไม่ขอมั�
   w.script = [{ design_approved: true }];
   await say("อนุมัติ");
   assert.equal(w.convs[0].stage, "design_review");
-  assert.equal(w.convs[0].mode, "human");
+  assert.equal(w.convs[0].pending[0].kind, "hold");
 });
 
 test("งานด่วน: เจ้าของพิมพ์ ต่อ แล้วบอทชวนยืนยันเองจนปิดออเดอร์ได้", async () => {
@@ -262,7 +339,7 @@ test("งานด่วน: เจ้าของพิมพ์ ต่อ แ�
   const rush = order({ ...FULL, needed_by: "2027-01-08" });
   w.script = [{ order: rush }, { order: rush, customer_confirmed: true }];
   await say("ต้องใช้ 8 ม.ค.");
-  assert.equal(w.convs[0].mode, "human");
+  assert.equal(w.convs[0].pending[0].kind, "rush");
   await say("ส่งแบบ 1", OWNER);
   assert.match(w.sent.at(-1)!, /ยังไม่ได้ยืนยันสั่งซื้อ[\s\S]*ต่อ 1/);
   await say("ต่อ 1", OWNER);
@@ -314,4 +391,52 @@ test("คำว่า ยืนยัน และ อนุมัติแบ�
   b.w.script = [{ design_changes: "แก้เบอร์ 9" }];
   await b.say("อนุมัติแบบครับ แต่แก้เบอร์ 9");
   assert.equal(b.w.convs[0].stage, "designing");
+});
+
+test("งานออกแบบผ่าน LINE: บรีฟพร้อมรูปถึงเจ้าของ และแบบไปถึงลูกค้าที่เลือกเท่านั้น", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order({ ...FULL, team_name: "เสือ" }) }, { order: order({ ...FULL, team_name: "เสือ" }) }, { order: order({ ...FULL, team_name: "สิงห์" }) }];
+  await say("a", "U1"); await say("", "U1", "image"); await say("ยืนยัน", "U1");
+  assert.equal(w.ownerImages, 1);
+  assert.match(w.owner.at(-1)!, /รอคุณออกแบบ[\s\S]*เสือ[\s\S]*ส่งรูปมาในแชทนี้/);
+  await say("b", "U2"); await say("ยืนยัน", "U2");
+
+  await say("", OWNER, "image", "d1"); await say("", OWNER, "image", "d1");
+  await say("", OWNER, "image", "d2");
+  assert.equal(w.pushed.length, 0, "ยังไม่ส่งจนเจ้าของเลือก");
+  assert.match(w.sent.at(-1)!, /2 รูป[\s\S]*ส่งแบบ 1 = เสือ 15 ตัว[\s\S]*ส่งแบบ 2 = สิงห์/);
+  assert.deepEqual(w.buttons, ["ส่งแบบ 1", "ส่งแบบ 2", "ทิ้งรูป"]);
+  w.pushError = "ล่ม"; await say("ส่งแบบ 2", OWNER); w.pushError = null;
+  await say("ส่งแบบ 2", OWNER);
+  assert.deepEqual(w.pushedTo, ["2:d1+d2"]);
+  assert.equal(w.convs[1].stage, "design_review"); assert.equal(w.convs[0].stage, "designing");
+
+  await say("", OWNER, "image", "d3"); await say("ทิ้งรูป", OWNER);
+  await say("", OWNER, "image", "d4"); await say("ส่งแบบ 1", OWNER);
+  assert.equal(w.pushedTo.at(-1), "1:d4");
+  await say("อนุมัติแบบ", "U1"); await say("", "U1", "image", "slip");
+  assert.equal(w.convs[0].stage, "slip_sent");
+  assert.ok(!w.images.some((i) => i.id === "slip"), "ไม่เก็บสลิป");
+});
+
+test("ลูกค้าทวงแบบ: ตอบลูกค้า และทวงเจ้าของไม่ถี่เกินไป", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order(FULL) }];
+  await say("a"); await say("ยืนยัน");
+  const n = w.owner.length;
+  const chase = { reply: "ขอโทษที่ให้รอครับ กำลังตามให้", design_chase: true };
+  w.now = new Date(NOW.getTime() + 5 * 3600_000);
+  w.script = [chase, chase, chase];
+  await say("แบบเสร็จยัง"); assert.equal(w.sent.at(-1), chase.reply);
+  assert.match(w.owner.at(-1)!, /ลูกค้าทวงแบบ: แบบเสร็จยัง\nรอมาแล้ว 5 ชั่วโมง\nแบบ: สีน้ำเงินขาว/);
+  await say("เร็วๆ นะ"); assert.equal(w.owner.length, n + 1);
+  w.now = new Date(w.now.getTime() + 31 * 60_000);
+  await say("ยังไม่เสร็จเหรอ"); assert.equal(w.owner.length, n + 2);
+});
+
+test("ไม่มีใครรอแบบ รูปจากเจ้าของยังเป็นการทดสอบเหมือนเดิม", async () => {
+  const { w, say } = world();
+  w.script = [{ reply: "รับรูปแล้ว" }];
+  await say("", OWNER, "image");
+  assert.equal(w.sent.at(-1), "รับรูปแล้ว");
 });

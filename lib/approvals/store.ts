@@ -92,12 +92,18 @@ export function createStore(): Store {
       return ((rows ?? []) as unknown as BriefRow[]).map(toBrief);
     },
     async sales() {
-      const rows = (must(await db.from("chat_conversations").select("mode, stage, last_alert_at, external_id")) ?? []) as unknown as
-        { mode: string; stage: string; last_alert_at: string | null; external_id: string }[];
+      const rows = (must(await db.from("chat_conversations").select("ref, mode, stage, last_alert_at, external_id, pending, design_since, display_name, order_data")) ?? []) as unknown as
+        { mode: string; stage: string; last_alert_at: string | null; external_id: string; ref: number; pending: { q: string }[] | null;
+          design_since: string | null; display_name: string | null; order_data: { team_name?: string } | null }[];
       const s = must(await db.from("chat_bot_settings").select("owner_line_ids").eq("id", 1).maybeSingle()) as { owner_line_ids: string[] } | null;
       const real = rows.filter((r) => !s?.owner_line_ids.includes(r.external_id)); // ไม่นับแชทที่เจ้าของใช้ทดสอบ
       return {
-        waitingReply: real.filter((r) => r.mode === "human" && r.last_alert_at).length,
+        waitingReply: real.filter((r) => r.pending?.length || (r.mode === "human" && r.last_alert_at)).length,
+        designs: real.filter((r) => r.stage === "designing").map((r) => {
+          const h = r.design_since ? Math.floor((Date.now() - Date.parse(r.design_since)) / 3600_000) : null;
+          return `#${r.ref} ${r.order_data?.team_name || r.display_name || "ลูกค้า"}${h === null ? "" : h < 48 ? ` รอ ${h} ชม.` : ` รอ ${Math.floor(h / 24)} วัน`}`;
+        }),
+        questions: real.flatMap((r) => (r.pending ?? []).map((p) => `#${r.ref} ${p.q}`)),
         designing: real.filter((r) => r.stage === "designing").length,
         slips: real.filter((r) => r.stage === "slip_sent").length,
       };

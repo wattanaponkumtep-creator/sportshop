@@ -26,7 +26,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
     setMode: async (m) => { rows = rows.filter((r) => !r.test); tasks = tasks.filter((t) => !t.test); w.mode = m; },
     jobs: async (st) => w.jobs.filter((j) => st.includes(j.status)),
     briefs: async () => w.jobs.filter((j) => j.status !== "cancelled"),
-    sales: async () => ({ waitingReply: 1, designing: 0, slips: 0 }),
+    sales: async () => ({ waitingReply: 1, designing: 0, slips: 0, questions: ["#3 ผ้าร้อนไหม"], designs: [] }),
     rows: async (t) => rows.filter((r) => r.test === t).map((r) => ({ ...r })),
     create: async (jobId, gate, test) => { rows.push({ id: `a${++n}`, ref: n, jobId, gate, test, status: "pending", shownKey: null, shownComplete: false, coreKey: null, reason: null }); },
     update: async (id, from, p) => { const r = rows.find((x) => x.id === id); if (!r || r.status !== from) return false; Object.assign(r, p); return true; },

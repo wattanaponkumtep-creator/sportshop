@@ -1,6 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage, showLineLoading } from "@/lib/line/client";
+import type { LineMessage } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
 import { createStore, notifyApprovals, ownerIds, writePost } from "@/lib/approvals/store";
@@ -118,8 +119,12 @@ async function runChatbot(event: LineEvent) {
       channel: "line", externalId: userId, messageId: event.message.id,
       kind: event.message.type, text: event.message.text ?? "",
       typing: () => showLineLoading(userId),
-      reply: async (texts) => {
-        const messages = texts.slice(0, 5).map((text) => ({ type: "text" as const, text: text.slice(0, 5000) }));
+      reply: async (texts, buttons) => {
+        const messages: LineMessage[] = texts.slice(0, 5).map((text) => ({ type: "text", text: text.slice(0, 5000) }));
+        const last = messages.at(-1);
+        if (buttons?.length && last?.type === "text") {
+          last.quickReply = { items: buttons.slice(0, 13).map((b) => ({ type: "action", action: { type: "message", ...b } })) };
+        }
         const token = replyToken;
         replyToken = undefined;
         if (token && (await replyLineMessage(token, messages)).ok) return;

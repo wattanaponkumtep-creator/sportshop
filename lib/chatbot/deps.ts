@@ -1,22 +1,41 @@
 import "server-only";
 // เชื่อมบอทขายเข้ากับฐานข้อมูล LINE Facebook และ AI ที่ร้านตั้งไว้
 import { createServiceClient } from "@/lib/supabase/server";
-import { pushLineMessage, getLineProfile } from "@/lib/line/client";
+import { getLineImage, getLineProfile, pushLineMessage, type LineMessage } from "@/lib/line/client";
+import { isR2Configured, r2PublicUrl, r2PutObject } from "@/lib/storage/r2";
 import { generateText } from "@/lib/ai/generate";
 import type { ChatBotSettings, ChatConversation } from "@/lib/types/database";
-import { EMPTY_ORDER, type Conversation, type Deps, type Settings } from "./engine";
+import { EMPTY_ORDER, type Conversation, type Deps, type Image, type Settings } from "./engine";
 import { orderSchema } from "./order";
 import { sendMessenger } from "./messenger";
 
 /** ลูกค้าที่ทักมาภายในกี่วันก่อนเปิดบอท ถือว่าเจ้าของคุยอยู่ */
 const EXISTING_CHAT_DAYS = 14;
+const MAX_IMAGE = 10 * 1024 * 1024; // ขีดจำกัดของข้อความรูปใน LINE
+/** รูปแบบที่ส่งห่างกันเกินนี้ถือเป็นคนละชุด รูปเก่าที่ลืมไว้จะไม่ติดไปด้วย */
+const BATCH_GAP_MS = 10 * 60_000;
+
+type ImageRow = { id: string; source_id: string; url: string; preview_url: string; created_at: string };
+const IMAGE = "id, source_id, url, preview_url, created_at";
+const toImage = (r: ImageRow): Image => ({ id: r.id, url: r.url, preview: r.preview_url });
+
+/** LINE รับครั้งละ 5 ข้อความ รวมไว้ในครั้งเดียวเพื่อประหยัดโควตา */
+async function pushLine(to: string, messages: LineMessage[]) {
+  for (let i = 0; i < messages.length; i += 5) {
+    const r = await pushLineMessage(to, messages.slice(i, i + 5));
+    if (!r.ok) return r;
+  }
+  return { ok: true as const, error: undefined, status: undefined };
+}
+const imageMessage = (i: Image): LineMessage => ({ type: "image", originalContentUrl: i.url, previewImageUrl: i.preview });
 
 function toConversation(r: ChatConversation): Conversation {
   const order = orderSchema.safeParse(r.order_data ?? {});
   return {
     id: r.id, ref: r.ref, channel: r.channel, externalId: r.external_id, name: r.display_name,
     mode: r.mode, stage: r.stage, order: order.success ? order.data : EMPTY_ORDER,
-    quotedKey: r.quoted_key, quotationId: r.quotation_id, lastAlertAt: r.last_alert_at, ownerCleared: r.owner_cleared,
+    quotedKey: r.quoted_key, quotationId: r.quotation_id, lastAlertAt: r.last_alert_at, ownerCleared: r.owner_cleared, pending: r.pending ?? [],
+    designSince: r.design_since ?? null, designChasedAt: r.design_chased_at ?? null,
   };
 }
 
@@ -84,6 +103,9 @@ export function createDeps(): Deps {
       if (p.quotedKey !== undefined) patch.quoted_key = p.quotedKey;
       if (p.quotationId !== undefined) patch.quotation_id = p.quotationId;
       if (p.lastAlertAt !== undefined) patch.last_alert_at = p.lastAlertAt;
+      if (p.designSince !== undefined) patch.design_since = p.designSince;
+      if (p.designChasedAt !== undefined) patch.design_chased_at = p.designChasedAt;
+      if (p.pending !== undefined) patch.pending = p.pending;
       if (p.ownerCleared !== undefined) patch.owner_cleared = p.ownerCleared;
       must(await db.from("chat_conversations").update(patch as never).eq("id", id).select("id"));
     },
@@ -149,14 +171,14 @@ export function createDeps(): Deps {
       const row = must(await db.from("shop_info").select("bank_info").eq("id", 1).maybeSingle()) as { bank_info: string | null } | null;
       return row?.bank_info?.trim() || null;
     },
-    async push(c, texts) {
-      if (c.channel === "messenger") return sendMessenger(c.externalId, texts);
-      const r = await pushLineMessage(c.externalId, texts.map((text) => ({ type: "text", text })));
+    async push(c, texts, images = []) {
+      if (c.channel === "messenger") return sendMessenger(c.externalId, texts, images.map((i) => i.url));
+      const r = await pushLine(c.externalId, [...images.map(imageMessage), ...texts.map((text) => ({ type: "text" as const, text }))]);
       return r.ok ? null : r.error ?? "ไม่ทราบสาเหตุ";
     },
-    async notifyOwner(s, text) {
+    async notifyOwner(s, text, images = []) {
       for (const id of s.ownerLineIds) {
-        const r = await pushLineMessage(id, [{ type: "text", text: text.slice(0, 4900) }]);
+        const r = await pushLine(id, [{ type: "text", text: text.slice(0, 4900) }, ...images.slice(0, 9).map(imageMessage)]);
         await db.from("notifications").insert({
           customer_id: null, channel: "line_oa", template: "chatbot_alert", payload: { user_id: id, text },
           status: r.ok ? "sent" : "failed", sent_at: r.ok ? new Date().toISOString() : null,
@@ -165,11 +187,63 @@ export function createDeps(): Deps {
       }
       if (!s.ownerLineIds.length) console.error("[chatbot] ยังไม่ได้ตั้ง LINE เจ้าของร้านใน chat_bot_settings");
     },
+    async saveImage(messageId, convId) {
+      try {
+        const seen = must(await db.from("chat_images").select("id").eq("source_id", messageId).maybeSingle());
+        if (seen) return "duplicate";
+        if (!isR2Configured()) throw new Error("ยังไม่ได้ตั้งค่าที่เก็บรูป");
+        const [full, small] = await Promise.all([getLineImage(messageId), getLineImage(messageId, true)]);
+        if (!full) return "failed";
+        if (full.body.byteLength > MAX_IMAGE) return "too_big";
+        const ext = (t: string) => (t === "image/png" ? "png" : "jpg");
+        const base = `chat/${crypto.randomUUID()}`;
+        const path = `${base}.${ext(full.type)}`;
+        const previewPath = small ? `${base}-s.${ext(small.type)}` : path;
+        const put = await Promise.all([r2PutObject(path, full.body, full.type), small ? r2PutObject(previewPath, small.body, small.type) : true]);
+        if (put.includes(false)) throw new Error("อัปโหลดไม่สำเร็จ");
+        const { error } = await db.from("chat_images").insert({
+          source_id: messageId, role: convId ? "customer" : "owner", conversation_id: convId,
+          url: r2PublicUrl(path), preview_url: r2PublicUrl(previewPath),
+        } as never);
+        if (error?.code === "23505") return "duplicate";
+        if (error) throw new Error(error.message);
+        return "ok";
+      } catch (e) {
+        console.error("[chatbot] image", e instanceof Error ? e.message : e);
+        return "failed";
+      }
+    },
+    async waitingDesigns() {
+      const since = new Date(Date.now() - 86_400_000).toISOString();
+      const rows = (must(await db.from("chat_images").select(IMAGE).eq("role", "owner").is("used_at", null)
+        .gte("created_at", since).order("created_at", { ascending: false }).limit(20)) ?? []) as unknown as ImageRow[];
+      const end = rows.findIndex((r, i) => i > 0 && Date.parse(rows[i - 1].created_at) - Date.parse(r.created_at) > BATCH_GAP_MS);
+      return (end < 0 ? rows : rows.slice(0, end)).reverse().map((r) => ({ ...toImage(r), messageId: r.source_id }));
+    },
+    async claimDesigns(ids, convId) {
+      if (!ids.length) return [];
+      const rows = (must(await db.from("chat_images").update({ used_at: new Date().toISOString(), conversation_id: convId } as never)
+        .in("id", ids).is("used_at", null).select(IMAGE)) ?? []) as unknown as ImageRow[];
+      return rows.sort((a, b) => a.created_at.localeCompare(b.created_at)).map(toImage);
+    },
+    async releaseDesigns(ids) {
+      if (ids.length) must(await db.from("chat_images").update({ used_at: null, conversation_id: null } as never).in("id", ids).select("id"));
+    },
+    async takeCustomerImages(convId) {
+      const rows = (must(await db.from("chat_images").update({ used_at: new Date().toISOString() } as never)
+        .eq("role", "customer").eq("conversation_id", convId).is("used_at", null).select(IMAGE)) ?? []) as unknown as ImageRow[];
+      return rows.sort((a, b) => a.created_at.localeCompare(b.created_at)).map(toImage);
+    },
+    async openDesigns() {
+      const rows = (must(await db.from("chat_conversations").select("*").in("stage", ["designing", "design_review"])
+        .order("design_since", { ascending: true, nullsFirst: true })) ?? []) as unknown as ChatConversation[];
+      return rows.map(toConversation);
+    },
     async resetConversation(id) {
       must(await db.from("chat_messages").delete().eq("conversation_id", id).select("id"));
       must(await db.from("chat_conversations").update({
         mode: "bot", stage: "selling", order_data: {}, quoted_key: null, quotation_id: null,
-        last_alert_at: null, owner_cleared: false,
+        last_alert_at: null, owner_cleared: false, pending: [], design_since: null, design_chased_at: null,
       } as never).eq("id", id).select("id"));
     },
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),

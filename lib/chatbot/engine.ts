@@ -5,6 +5,8 @@ import { FABRICS, PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
 import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteChat, quoteText, type Order, type Quote } from "./order";
 
 export type Channel = "line" | "messenger";
+/** เรื่องที่รอเจ้าของตอบ ask = คุยและปิดการขายต่อได้, ai = บอทตอบไม่ได้, ที่เหลือห้ามปิดออเดอร์หรือขอมัดจำจนกว่าเจ้าของจะตอบ */
+export type Pending = { kind: "ask" | "ai" | "hold" | "rush" | "price"; q: string };
 export type Conversation = {
   id: string;
   ref: number;
@@ -19,7 +21,13 @@ export type Conversation = {
   lastAlertAt: string | null;
   /** เจ้าของดูเรื่องงานด่วนหรือแบบพิเศษแล้วสั่ง "ต่อ" บอทจึงไม่ส่งต่อด้วยเหตุเดิมซ้ำ */
   ownerCleared: boolean;
+  pending: Pending[];
+  /** เริ่มรอเจ้าของออกแบบเมื่อไร และทวงเจ้าของล่าสุดเมื่อไร */
+  designSince: string | null;
+  designChasedAt: string | null;
 };
+export type Image = { id: string; url: string; preview: string };
+export type QuickButton = { label: string; text: string };
 export type Settings = { mode: "off" | "test" | "on"; ownerLineIds: string[]; enabledAt: string | null };
 export type Inbound = {
   channel: Channel;
@@ -28,7 +36,7 @@ export type Inbound = {
   kind: string; // text, image, sticker, ...
   text: string;
   /** ส่งคำตอบให้ลูกค้าคนนี้ (LINE ใช้ reply token ก่อน) */
-  reply: (texts: string[]) => Promise<void>;
+  reply: (texts: string[], buttons?: QuickButton[]) => Promise<void>;
   /** แสดงว่ากำลังพิมพ์ ถ้าช่องทางรองรับ */
   typing?: () => Promise<void>;
 };
@@ -40,7 +48,7 @@ export interface Deps {
   /** หาหรือสร้างบทสนทนา ลูกค้าที่กำลังคุยกับเจ้าของอยู่ก่อนเปิดบอทจะเริ่มที่ mode human */
   conversation(channel: Channel, externalId: string, s: Settings): Promise<Conversation>;
   byRef(ref: number): Promise<Conversation | null>;
-  save(id: string, patch: Partial<Pick<Conversation, "mode" | "stage" | "order" | "quotedKey" | "quotationId" | "lastAlertAt" | "ownerCleared">>): Promise<void>;
+  save(id: string, patch: Partial<Pick<Conversation, "mode" | "stage" | "order" | "quotedKey" | "quotationId" | "lastAlertAt" | "ownerCleared" | "pending" | "designSince" | "designChasedAt">>): Promise<void>;
   /** ย้ายขั้นแบบครั้งเดียว คืน false ถ้าขั้นเปลี่ยนไปแล้ว (กันปิดออเดอร์ซ้ำ) */
   moveStage(id: string, from: Stage[], to: Stage): Promise<boolean>;
   /** บันทึกข้อความ คืน null ถ้าเคยรับแล้ว */
@@ -52,8 +60,19 @@ export interface Deps {
   noteQuotation(id: string, note: string): Promise<void>;
   bankInfo(): Promise<string | null>;
   /** ส่งหาลูกค้าโดยไม่มี reply token คืนข้อความผิดพลาดถ้าส่งไม่ได้ */
-  push(c: Conversation, texts: string[]): Promise<string | null>;
-  notifyOwner(s: Settings, text: string): Promise<void>;
+  push(c: Conversation, texts: string[], images?: Image[]): Promise<string | null>;
+  notifyOwner(s: Settings, text: string, images?: Image[]): Promise<void>;
+  /** เก็บรูปจากแชท convId คือลูกค้าที่ส่งมา หรือ null ถ้าเป็นรูปแบบจากเจ้าของ */
+  saveImage(messageId: string, convId: string | null): Promise<"ok" | "duplicate" | "too_big" | "failed">;
+  /** รูปแบบจากเจ้าของชุดล่าสุดที่ยังไม่ได้ส่งให้ใคร เรียงเก่าไปใหม่ */
+  waitingDesigns(): Promise<(Image & { messageId: string })[]>;
+  /** จองรูปแบบครั้งเดียว คืนเฉพาะรูปที่จองได้ กันส่งซ้ำ convId null = ทิ้ง */
+  claimDesigns(ids: string[], convId: string | null): Promise<Image[]>;
+  releaseDesigns(ids: string[]): Promise<void>;
+  /** รูปของลูกค้าที่ยังไม่ได้ส่งให้เจ้าของดู แล้วถือว่าส่งแล้ว */
+  takeCustomerImages(convId: string): Promise<Image[]>;
+  /** ลูกค้าที่รอแบบหรือกำลังดูแบบ เรียงรอนานสุดก่อน */
+  openDesigns(): Promise<Conversation[]>;
   resetConversation(id: string): Promise<void>;
   wait(ms: number): Promise<void>;
   now(): Date;
@@ -66,6 +85,7 @@ const APPROVE = new RegExp(`^(โอเค\\s*)?อนุมัติ(แบบ)
 const CONFIRM = new RegExp(`^(โอเค\\s*)?ยืนยัน(ออเดอร์|สั่ง|ตามนี้)?(เลย)?${POLITE}`);
 const ASK_CONFIRM = "โอเคตามนี้ไหมครับ ถ้าโอเคตอบ ยืนยัน มาได้เลย เดี๋ยวขึ้นแบบให้ดูฟรีครับ";
 const ALERT_EVERY_MS = 60 * 60_000;
+const CHASE_EVERY_MS = 30 * 60_000;
 const HANDOFF_TEXT = "ขอเช็กกับเจ้าของร้านแป๊บนึงนะครับ เดี๋ยวตอบกลับครับ";
 
 const who = (c: Conversation) =>
@@ -84,7 +104,38 @@ function orderSummary(o: Order): string {
   ].filter(Boolean).join("\n");
 }
 
+const isBlocking = (p: Pending) => p.kind !== "ask" && p.kind !== "ai";
+const HELD_TEXT = "ขอเช็กเรื่องที่ค้างกับเจ้าของร้านก่อนนะครับ เดี๋ยวแจ้งกลับครับ";
+const openList = (c: Conversation) => c.pending.map((p) => `- ${p.q}`).join("\n");
+
 const IMAGE_TEXT = "[ลูกค้าส่งรูปภาพ]";
+
+const SEND_DESIGN = "ออกแบบเสร็จแล้ว ส่งรูปมาในแชทนี้ได้เลย บอทส่งให้ลูกค้าเอง";
+const titleOf = (c: Conversation) => c.order.team_name || c.order.contact_name || c.name || "ลูกค้า";
+const shirts = (c: Conversation) => c.order.items.reduce((n, i) => n + i.qty, 0);
+
+/** รูปจากเจ้าของคือแบบที่ออกแบบเสร็จ ให้เจ้าของแตะเลือกลูกค้าก่อนส่ง คืน false ถ้าไม่มีใครรอแบบ */
+async function ownerDesign(m: Inbound, d: Deps): Promise<boolean> {
+  const open = await d.openDesigns();
+  if (!open.length) return false;
+  if (m.kind === "file") { await m.reply(["ส่งเป็นรูปภาพนะครับ ไฟล์แนบส่งต่อให้ลูกค้าไม่ได้"]); return true; }
+  const saved = await d.saveImage(m.messageId, null);
+  if (saved === "duplicate") return true;
+  if (saved !== "ok") {
+    await m.reply([saved === "too_big" ? "รูปใหญ่เกิน 10 MB ลดขนาดแล้วส่งใหม่ครับ" : "รับรูปไม่สำเร็จ ยังไม่ได้ส่งให้ลูกค้า ลองส่งใหม่อีกครั้งครับ"]);
+    return true;
+  }
+  await d.wait(DEBOUNCE_MS); // ส่งหลายรูปพร้อมกัน ถามครั้งเดียวหลังรูปสุดท้าย
+  const images = await d.waitingDesigns();
+  if (images.at(-1)?.messageId !== m.messageId) return true;
+  const list = open.slice(0, 12);
+  await m.reply([[
+    `รับรูปแบบ ${images.length} รูปแล้ว ส่งให้ลูกค้าคนไหน`,
+    ...list.map((c) => `ส่งแบบ ${c.ref} = ${titleOf(c)} ${shirts(c)} ตัว`),
+    "แตะปุ่มด้านล่าง หรือพิมพ์คำสั่งตามนี้ ถ้าส่งผิดรูป พิมพ์: ทิ้งรูป",
+  ].join("\n")], [...list.map((c) => ({ label: `#${c.ref} ${titleOf(c)}`.slice(0, 20), text: `ส่งแบบ ${c.ref}` })), { label: "ทิ้งรูป", text: "ทิ้งรูป" }]);
+  return true;
+}
 
 const isOwner = (s: Settings, m: Inbound) => m.channel === "line" && s.ownerLineIds.includes(m.externalId);
 
@@ -93,11 +144,15 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   const owner = isOwner(s, m);
   if (owner && m.kind === "text" && (await ownerCommand(m, s, d))) return;
   if (s.mode === "off" || (s.mode === "test" && !owner)) return;
+  if (owner && (m.kind === "image" || m.kind === "file") && (await ownerDesign(m, d))) return;
 
   const conv = await d.conversation(m.channel, m.externalId, s);
   const body = m.kind === "text" ? m.text : m.kind === "image" ? IMAGE_TEXT : `[ลูกค้าส่ง${m.kind === "sticker" ? "สติกเกอร์" : "ไฟล์หรือสื่ออื่น"}]`;
   const seq = await d.addMessage(conv.id, "customer", m.kind, body, m.messageId);
   if (seq === null) return; // ระบบส่งข้อความเดิมซ้ำ
+
+  // รูปอ้างอิงของลูกค้า เก็บไว้ส่งให้เจ้าของพร้อมบรีฟ หลังอนุมัติแบบแล้วรูปมักเป็นสลิป จึงไม่เก็บ
+  if (m.kind === "image" && m.channel === "line" && ["selling", "designing", "design_review"].includes(conv.stage)) await d.saveImage(m.messageId, conv.id);
 
   if (conv.mode === "human") {
     // ลูกค้าที่เจ้าของคุยเองอยู่แล้วและบอทไม่เคยส่งต่อ ไม่ต้องแจ้งซ้ำ
@@ -127,7 +182,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   const waiting = turns.slice(turns.findLastIndex((t) => t.role === "assistant") + 1);
   if (conv.stage !== "selling" && waiting.length && waiting.every((t) => t.text === IMAGE_TEXT)) {
     await send(m, conv, d, ["ได้รับรูปแล้วครับ เดี๋ยวทางร้านเปิดดูให้นะครับ"]);
-    await alertOwner(conv, s, d, `ลูกค้าส่งรูปมา อาจเป็นรูปอ้างอิงหรือสลิป เปิดดูในแชทร้านครับ${canEdit ? "\nตอนนี้ยังไม่ได้ขอมัดจำ" : ""}`);
+    await alertOwner(conv, s, d, `ลูกค้าส่งรูปมา อาจเป็นรูปอ้างอิงหรือสลิป${canEdit ? "\nตอนนี้ยังไม่ได้ขอมัดจำ" : " เปิดดูในแชทร้านครับ"}`, false, canEdit ? await d.takeCustomerImages(conv.id) : []);
     return;
   }
 
@@ -154,22 +209,43 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   const merge = (r: BotReply) => (isSelling(r) ? mergeOrder(conv.order, r.order) : conv.order);
   let out: BotReply | null = null;
   try {
-    out = await think(d.llm, conv.order, conv.stage, turns, merge, d.now());
+    out = await think(d.llm, conv.order, conv.stage, turns, merge, d.now(), conv.pending.map((p) => p.q));
   } catch (e) {
     console.error("[chatbot] llm", e instanceof Error ? e.message : e);
   }
   if ((await d.latestCustomerSeq(conv.id)) !== seq) return; // มีข้อความใหม่ระหว่างคิด ให้รอบใหม่ตอบ
 
   if (!out) {
-    await takeover(m, conv, s, d, "AI ตอบไม่ได้หรือคำตอบไม่ผ่านการตรวจ", HANDOFF_TEXT);
+    // บอทยังเปิดอยู่ ข้อความถัดไปจะลองตอบใหม่เอง
+    if (conv.pending.some((p) => p.kind === "ai")) {
+      await alertOwner(conv, s, d, `บอทยังตอบลูกค้าไม่ได้ ข้อความล่าสุด: ${body.slice(0, 300)}\nพิมพ์: ตอบ ${conv.ref} ข้อความ`, true);
+      return;
+    }
+    await consult(m, conv, s, d, { kind: "ai", q: `บอทตอบข้อความนี้ไม่ได้: ${body.slice(0, 300)}` }, HANDOFF_TEXT);
     return;
   }
 
   const order = merge(out);
   const q = quoteOrder(order);
   const key = orderKey(order);
-  const current: Conversation = { ...conv, order };
   const selling = isSelling(out);
+
+  // คำว่า "ต่อ" ของเจ้าของใช้กับเงื่อนไขที่เห็นตอนนั้น ถ้าวันเร่งขึ้น จำนวนเพิ่ม หรือขอแบบพิเศษใหม่ ต้องถามอีกครั้ง
+  const before = quoteOrder(conv.order);
+  const qty = (o: Order) => o.items.reduce((n, i) => n + i.qty, 0);
+  const rush = isRush(order, d.now());
+  const special = q.ok ? undefined : q.needsOwner;
+  const cleared = conv.ownerCleared && !(
+    (rush && (order.needed_by !== conv.order.needed_by || qty(order) > qty(conv.order))) ||
+    (special && (before.ok || before.needsOwner !== special))
+  );
+  const blocker: Pending | null = !selling || cleared ? null
+    : special ? { kind: "price", q: special }
+    : q.ok && rush ? { kind: "rush", q: `งานด่วน ต้องใช้ ${order.needed_by} จำนวน ${qty(order)} ตัว` } : null;
+  const known = blocker && conv.pending.some((p) => p.kind === blocker.kind && p.q === blocker.q);
+  // เรื่องที่หมดเหตุแล้ว เช่น ลูกค้าเลื่อนวันหรือเปลี่ยนแบบคอ ไม่ต้องรอเจ้าของอีก
+  const pending = conv.pending.filter((p) => p.kind !== "ai" && (!selling || (p.kind !== "rush" && p.kind !== "price") || (known && p.kind === blocker.kind)));
+  const current: Conversation = { ...conv, order, pending, ownerCleared: cleared };
 
   if (canEdit && selling) {
     // ลูกค้าแก้ออเดอร์ก่อนมัดจำ กลับไปสรุปราคาและยืนยันใหม่
@@ -182,25 +258,24 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     }
     const changes = out.design_changes || (out.edit_order ? body.slice(0, 300) : "");
     if (changes) {
-      await d.moveStage(conv.id, ["design_review"], "designing");
-      await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${changes}\nส่งแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${conv.ref}`);
+      if (await d.moveStage(conv.id, ["design_review"], "designing")) await d.save(conv.id, { designSince: d.now().toISOString(), designChasedAt: null });
+      await alertOwner(current, s, d, `ลูกค้าขอแก้หรือเพิ่มในแบบ: ${changes}\n${SEND_DESIGN}`, false, await d.takeCustomerImages(conv.id));
     }
   }
 
   if (selling) {
-    if (out.owner !== "takeover" && !conv.ownerCleared && !q.ok && q.needsOwner) {
-      await d.save(conv.id, { order });
-      await takeover(m, current, s, d, q.needsOwner, "แบบนี้ขอเช็กราคากับเจ้าของร้านก่อนนะครับ เดี๋ยวแจ้งกลับครับ");
-      return;
-    }
-    if (out.owner !== "takeover" && !conv.ownerCleared && q.ok && isRush(order, d.now())) {
-      await d.save(conv.id, { order });
-      await takeover(m, current, s, d, `งานด่วน ต้องใช้ ${order.needed_by}`, "วันที่ใช้กระชั้นนิดนึงครับ ขอเช็กคิวผลิตให้ก่อนนะครับ เดี๋ยวแจ้งกลับครับ");
+    if (out.owner !== "takeover" && blocker && !known) {
+      await d.save(conv.id, { order, ownerCleared: cleared });
+      const missing = missingToClose(order).filter((x) => x !== special);
+      await consult(m, current, s, d, blocker, [
+        blocker.kind === "price" ? "แบบนี้ขอเช็กราคากับเจ้าของร้านก่อนนะครับ เดี๋ยวแจ้งกลับครับ" : "วันที่ใช้กระชั้นนิดนึงครับ ขอเช็กคิวผลิตให้ก่อนนะครับ เดี๋ยวแจ้งกลับครับ",
+        missing.length ? `ระหว่างนี้ขอ${missing[0]}ไว้ก่อนได้เลยครับ` : "",
+      ].filter(Boolean).join("\n"));
       return;
     }
     // ยืนยันได้เฉพาะยอดที่ลูกค้าเห็นล่าสุด ไม่ใช่ยอดที่เพิ่งเปลี่ยนในข้อความนี้
     if (out.owner !== "takeover" && out.customer_confirmed && q.ok && conv.quotedKey === key && !missingToClose(order).length) {
-      await d.save(conv.id, { order });
+      await d.save(conv.id, { order, pending, ownerCleared: cleared });
       await closeOrder(m, current, q.quote, s, d);
       return;
     }
@@ -212,9 +287,13 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
     return;
   }
 
+  const reason = out.owner_reason || body.slice(0, 300);
+  const question: Pending | null = (out.owner === "ask" || out.owner === "hold") && !pending.some((p) => p.q === reason) ? { kind: out.owner, q: reason } : null;
+  const held = out.owner === "hold" || pending.some(isBlocking);
+
   const attach = new Set<string>(out.attach);
   // ข้อมูลครบแต่ลูกค้ายังไม่เห็นยอดล่าสุด ให้แนบสรุปเสมอ ไม่อย่างนั้นจะยืนยันไม่ได้
-  const ready = selling && q.ok && !missingToClose(order).length;
+  const ready = selling && !held && q.ok && !missingToClose(order).length;
   if (ready && conv.quotedKey !== key) attach.add("quote");
   // เว้นบรรทัด = แยกเป็นคนละข้อความ เหมือนคนพิมพ์
   const texts = out.reply.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean).slice(0, 2);
@@ -226,10 +305,55 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if (showQuote && ready) texts.push(ASK_CONFIRM);
 
   await send(m, current, d, texts);
-  await d.save(conv.id, { order, ...(showQuote ? { quotedKey: key } : {}) });
-  if (out.owner === "ask") {
-    await alertOwner(current, s, d, `ลูกค้าถาม: ${out.owner_reason || body}\nตอบผ่านบอทได้ พิมพ์: ตอบ ${conv.ref} ข้อความ`);
+  await d.save(conv.id, { order, pending, ownerCleared: cleared, ...(showQuote ? { quotedKey: key } : {}) });
+  if (conv.stage === "designing" && out.design_chase) {
+    await chaseOwner(current, s, d, body);
+    return;
   }
+  if (question) await askOwner(current, s, d, question);
+  else if (pending.length) await alertOwner(current, s, d, `ลูกค้ายังรอคำตอบเรื่อง\n${openList(current)}\nพิมพ์: ตอบ ${conv.ref} ข้อความ`, true);
+}
+
+/** ลูกค้าทวงแบบ ทวงเจ้าของต่อ ไม่ถี่กว่าครึ่งชั่วโมงต่อคน */
+async function chaseOwner(c: Conversation, s: Settings, d: Deps, body: string) {
+  const now = d.now().getTime();
+  if (c.designChasedAt && now - Date.parse(c.designChasedAt) < CHASE_EVERY_MS) return;
+  const hours = c.designSince ? Math.floor((now - Date.parse(c.designSince)) / 3600_000) : null;
+  await alertOwner(c, s, d, [
+    `ลูกค้าทวงแบบ: ${body.slice(0, 300)}`,
+    hours === null ? null : hours < 1 ? "รอมาไม่ถึง 1 ชั่วโมง" : hours < 48 ? `รอมาแล้ว ${hours} ชั่วโมง` : `รอมาแล้ว ${Math.floor(hours / 24)} วัน`,
+    `แบบ: ${c.order.design_brief || "-"}`,
+    SEND_DESIGN,
+    `ถ้ายังไม่เสร็จ บอกลูกค้าได้ พิมพ์: ตอบ ${c.ref} ข้อความ`,
+  ].filter(Boolean).join("\n"));
+  await d.save(c.id, { designChasedAt: d.now().toISOString() });
+}
+
+/** บันทึกเรื่องที่รอและถามเจ้าของ โดยบอทยังคุยกับลูกค้าต่อ */
+async function askOwner(c: Conversation, s: Settings, d: Deps, p: Pending) {
+  c.pending = [...c.pending, p].slice(-8);
+  await d.save(c.id, { pending: c.pending });
+  await alertOwner(c, s, d, [
+    `ขอปรึกษา: ${p.q}`,
+    isBlocking(p) ? orderSummary(c.order) : null,
+    isBlocking(p) ? "บอทยังคุยกับลูกค้าต่อ แต่จะไม่ปิดออเดอร์หรือขอมัดจำจนกว่าคุณจะตอบ" : "บอทยังคุยเรื่องอื่นกับลูกค้าต่อ",
+    p.kind === "rush" ? `รับงานได้ พิมพ์: ต่อ ${c.ref}` : isBlocking(p) ? `ขายตามราคาปกติได้ พิมพ์: ต่อ ${c.ref}` : null,
+    `ตอบลูกค้า พิมพ์: ตอบ ${c.ref} ข้อความ`,
+    `จะคุยเอง พิมพ์: หยุด ${c.ref}`,
+  ].filter(Boolean).join("\n"));
+}
+
+async function consult(m: Inbound, c: Conversation, s: Settings, d: Deps, p: Pending, reply: string) {
+  await send(m, c, d, [reply]);
+  await askOwner(c, s, d, p);
+}
+
+/** ลูกค้าพร้อมไปขั้นถัดไปแต่ยังมีเรื่องที่เจ้าของต้องตัดสิน คืน true ถ้าต้องรอ */
+async function heldBack(m: Inbound, c: Conversation, s: Settings, d: Deps, what: string): Promise<boolean> {
+  if (!c.pending.some(isBlocking)) return false;
+  await send(m, c, d, [HELD_TEXT]);
+  await alertOwner(c, s, d, `${what} แต่ยังรอคุณตอบ\n${openList(c)}\nให้ไปต่อ พิมพ์: ต่อ ${c.ref}\nตอบลูกค้า พิมพ์: ตอบ ${c.ref} ข้อความ`, true);
+  return true;
 }
 
 async function send(m: Inbound, c: Conversation, d: Deps, texts: string[]) {
@@ -244,7 +368,9 @@ async function send(m: Inbound, c: Conversation, d: Deps, texts: string[]) {
 }
 
 async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d: Deps) {
+  if (await heldBack(m, c, s, d, "ลูกค้ายืนยันออเดอร์แล้ว")) return;
   if (!(await d.moveStage(c.id, ["selling"], "designing"))) return;
+  await d.save(c.id, { designSince: d.now().toISOString(), designChasedAt: null });
   const test = isOwner(s, m);
   const quotation = test ? null : await d.saveQuotation(c, q);
   if (quotation) await d.save(c.id, { quotationId: quotation.id });
@@ -256,17 +382,19 @@ async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d:
   await alertOwner(c, s, d, [
     `${test ? "[ทดสอบ] " : ""}ลูกค้ายืนยันออเดอร์แล้ว รอคุณออกแบบ ${quotation?.code ?? ""}`,
     orderSummary(c.order),
+    c.pending.length ? `ยังรอคุณตอบลูกค้าเรื่อง\n${openList(c)}` : null,
     quotation && `${d.siteUrl}/quotations/${quotation.id}`,
-    `ส่งรูปแบบในแชทร้านแล้วพิมพ์: ส่งแบบ ${c.ref}`,
-  ].filter(Boolean).join("\n"));
+    SEND_DESIGN,
+  ].filter(Boolean).join("\n"), false, await d.takeCustomerImages(c.id));
 }
 
 /** ลูกค้าอนุมัติแบบแล้ว ส่งยอดมัดจำกับบัญชีร้าน */
 async function askDeposit(m: Inbound, c: Conversation, s: Settings, d: Deps) {
+  if (await heldBack(m, c, s, d, "ลูกค้าอนุมัติแบบแล้ว")) return;
   const q = quoteOrder(c.order);
   const bank = await d.bankInfo();
   if (!q.ok || !bank) {
-    await takeover(m, c, s, d, "ลูกค้าอนุมัติแบบแล้ว แต่บอทขอมัดจำไม่ได้ เพราะไม่มียอดหรือยังไม่ได้ใส่บัญชีร้านในหน้าตั้งค่า", HANDOFF_TEXT);
+    await consult(m, c, s, d, { kind: "hold", q: "ลูกค้าอนุมัติแบบแล้ว แต่บอทขอมัดจำไม่ได้ เพราะไม่มียอดหรือยังไม่ได้ใส่บัญชีร้านในหน้าตั้งค่า" }, HANDOFF_TEXT);
     return;
   }
   if (!(await d.moveStage(c.id, ["design_review"], "awaiting_deposit"))) return;
@@ -290,10 +418,10 @@ async function takeover(m: Inbound, c: Conversation, s: Settings, d: Deps, reaso
   ].filter(Boolean).join("\n"));
 }
 
-async function alertOwner(c: Conversation, s: Settings, d: Deps, text: string, throttle = false) {
+async function alertOwner(c: Conversation, s: Settings, d: Deps, text: string, throttle = false, images: Image[] = []) {
   const now = d.now();
   if (throttle && c.lastAlertAt && now.getTime() - Date.parse(c.lastAlertAt) < ALERT_EVERY_MS) return;
-  await d.notifyOwner(s, `${who(c)}\n${text}`);
+  await d.notifyOwner(s, `${who(c)}\n${text}`, images);
   await d.save(c.id, { lastAlertAt: now.toISOString() });
 }
 
@@ -309,10 +437,10 @@ export async function ownerRepliedElsewhere(channel: Channel, externalId: string
 const HELP = [
   "คำสั่งของเจ้าของร้าน",
   "บอท เปิด / บอท ทดสอบ / บอท ปิด",
-  "ส่งแบบ 12 = ส่งรูปแบบในแชทร้านแล้ว ให้บอทขอคำอนุมัติ",
+  "ส่งรูปแบบมาในแชทนี้ แล้วแตะเลือกลูกค้า หรือพิมพ์ ส่งแบบ 12 = ส่งแบบให้ลูกค้า #12 และขอคำอนุมัติ",
   "รับเงิน 12 = มัดจำของลูกค้า #12 เข้าแล้ว",
-  "ตอบ 12 ข้อความ = ส่งข้อความถึงลูกค้า #12",
-  "หยุด 12 = คุณคุยเอง   ต่อ 12 = ให้บอทคุยต่อ",
+  "ตอบ 12 ข้อความ = ตอบเรื่องที่บอทปรึกษา บอทส่งให้ลูกค้า #12 แล้วคุยต่อ",
+  "หยุด 12 = คุณคุยเอง   ต่อ 12 = อนุญาตเรื่องที่ค้าง ให้บอทคุยต่อ",
   "เริ่มใหม่ = ล้างแชททดสอบของคุณ",
 ].join("\n");
 
@@ -336,6 +464,11 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     return say("ล้างแชททดสอบแล้ว");
   }
 
+  if (text === "ทิ้งรูป") {
+    const n = (await d.claimDesigns((await d.waitingDesigns()).map((i) => i.id), null)).length;
+    return say(n ? `ทิ้ง ${n} รูปแล้ว ไม่ได้ส่งให้ใคร` : "ไม่มีรูปที่รอส่ง");
+  }
+
   const cmd = text.match(/^(ส่งแบบ|รับเงิน|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
   if (!cmd) return false;
   const [, action, ref, rest] = cmd;
@@ -343,12 +476,20 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
   if (!c) return say(`ไม่พบลูกค้า #${ref}`);
 
   if (action === "หยุด" || action === "ต่อ") {
-    await d.save(c.id, action === "ต่อ" ? { mode: "bot", ownerCleared: true } : { mode: "human" });
+    await d.save(c.id, action === "ต่อ" ? { mode: "bot", ownerCleared: true, pending: [] } : { mode: "human" });
     if (action === "หยุด") return say(`${who(c)}: บอทหยุดแล้ว คุณคุยเอง`);
     // เจ้าของเช็กให้แล้ว ชวนลูกค้าไปขั้นถัดไปเลย ไม่ต้องรอให้ลูกค้าทักมาก่อน
     const q = quoteOrder(c.order);
     const missing = missingToClose(c.order);
-    if (c.mode === "human" && c.stage === "selling" && (q.ok || missing.length)) {
+    const waited = c.mode === "human" || c.pending.some(isBlocking);
+    if (waited && c.stage === "design_review") {
+      const ask = "ขอบคุณที่รอครับ ถ้าโอเคกับแบบแล้วตอบ อนุมัติแบบ มาได้เลยครับ อยากแก้ตรงไหนบอกได้ครับ";
+      const error = await d.push(c, [ask]);
+      if (error) return say(`บอทคุยต่อแล้ว แต่ส่งข้อความถึง ${who(c)} ไม่สำเร็จ: ${error}`);
+      await d.addMessage(c.id, "bot", "text", ask);
+      return say(`${who(c)}: บอทคุยต่อแล้ว และชวนลูกค้าอนุมัติแบบ`);
+    }
+    if (waited && c.stage === "selling" && (q.ok || missing.length)) {
       const ready = q.ok && !missing.length;
       const fabricHint = missing.includes("เนื้อผ้า")
         ? `\n\nผ้าที่ไม่บวกเพิ่มมี ${Object.keys(FABRICS).filter((f) => !FABRICS[f]).join(" ")}\nส่วน ${Object.keys(FABRICS).filter((f) => FABRICS[f]).join(" ")} บวกตัวละ 20 ครับ`
@@ -369,19 +510,34 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     const error = await d.push(c, [rest]);
     if (error) return say(`ส่งไม่สำเร็จ: ${error}`);
     await d.addMessage(c.id, "owner", "text", rest);
-    return say(`ส่งถึง ${who(c)} แล้ว`);
+    // ราคาพิเศษอยู่นอกตาราง บอทต้องไม่ปิดออเดอร์ด้วยราคาปกติทับคำที่เจ้าของเพิ่งบอกลูกค้า
+    const offer = /\d[\d,]*\s*(บาท|฿|%)|(ตัวละ|เหลือ|ลดให้)\s*\d/.test(rest) && ["selling", "designing", "design_review"].includes(c.stage);
+    const left = c.pending.filter((p) => p.kind === "rush" || p.kind === "price");
+    if (offer) left.push({ kind: "hold", q: `คุณแจ้งราคาลูกค้าเองว่า: ${rest.slice(0, 200)}` });
+    await d.save(c.id, { pending: left });
+    return say([
+      `ส่งถึง ${who(c)} แล้ว${c.mode === "human" ? ` ตอนนี้คุณคุยเองอยู่ ให้บอทคุยต่อ พิมพ์: ต่อ ${ref}` : " บอทคุยต่อให้"}`,
+      offer ? `บอทคิดราคาได้เฉพาะตามตาราง จึงจะไม่ปิดออเดอร์นี้เอง ถ้าเป็นราคาพิเศษ พิมพ์ หยุด ${ref} แล้วปิดการขายเอง ถ้าใช้ราคาตามตาราง พิมพ์ ต่อ ${ref}`
+        : left.length ? `ยังรอคุณตัดสิน: ${left.map((p) => p.q).join(", ")}\nถ้ารับได้ พิมพ์ ต่อ ${ref}` : null,
+    ].filter(Boolean).join("\n"));
   }
   if (action === "ส่งแบบ") {
     if (!(await d.moveStage(c.id, ["designing", "design_review"], "design_review"))) {
       if (c.stage !== "selling") return say(`${who(c)} อนุมัติแบบไปแล้ว ไม่ต้องส่งแบบซ้ำ`);
-      return say(`${who(c)} ยังไม่ได้ยืนยันสั่งซื้อ จึงยังส่งแบบไม่ได้\n${c.mode === "human" ? `พิมพ์ ต่อ ${ref} ให้บอทชวนลูกค้ายืนยันก่อน` : "รอลูกค้ายืนยันออเดอร์ก่อน บอทจะแจ้งคุณเอง"}`);
+      return say(`${who(c)} ยังไม่ได้ยืนยันสั่งซื้อ จึงยังส่งแบบไม่ได้\n${c.mode === "human" || c.pending.some(isBlocking) ? `พิมพ์ ต่อ ${ref} ให้บอทชวนลูกค้ายืนยันก่อน` : "รอลูกค้ายืนยันออเดอร์ก่อน บอทจะแจ้งคุณเอง"}`);
     }
     await d.save(c.id, { mode: "bot" });
     const ask = ["ส่งแบบให้ดูแล้วนะครับ", rest, "โอเคไหมครับ อยากแก้ตรงไหนบอกได้เลย ถ้าโอเคแล้วตอบ อนุมัติแบบ มาได้เลยครับ"].filter(Boolean).join("\n");
-    const error = await d.push(c, [ask]);
-    if (error) return say(`ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}`);
-    await d.addMessage(c.id, "bot", "text", ask);
-    return say(`แจ้ง ${who(c)} ให้ตรวจแบบแล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง`);
+    const images = await d.claimDesigns((await d.waitingDesigns()).map((i) => i.id), c.id);
+    const error = await d.push(c, [ask], images);
+    if (error) {
+      await d.releaseDesigns(images.map((i) => i.id));
+      return say(`ส่งแบบถึงลูกค้าไม่สำเร็จ ลองพิมพ์ ส่งแบบ ${ref} อีกครั้ง: ${error}`);
+    }
+    await d.addMessage(c.id, "bot", "text", `${images.length ? `[ส่งรูปแบบ ${images.length} รูป]\n` : ""}${ask}`);
+    return say(images.length
+      ? `ส่งแบบ ${images.length} รูปให้ ${who(c)} แล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง`
+      : `แจ้ง ${who(c)} ให้ตรวจแบบที่คุณส่งในแชทร้านแล้ว ถ้าอนุมัติ บอทจะขอมัดจำให้เอง\nถ้ายังไม่ได้ส่งรูป ส่งมาในแชทนี้ได้เลย`);
   }
   // รับเงิน
   if (!(await d.moveStage(c.id, ["awaiting_deposit", "slip_sent"], "deposit_paid"))) {
