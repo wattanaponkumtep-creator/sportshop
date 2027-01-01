@@ -27,7 +27,7 @@ export const REPLY_JSON_SCHEMA = obj({
   attach: { type: "array", items: { type: "string", enum: ["price_table", "quote", "size_chart"] } },
   order: obj({
     items: { type: "array", items: obj({ design: str, collar: str, fabric: str, qty: int, long_sleeve_qty: int }) },
-    pants_qty: int, socks_qty: int, team_name: str, contact_name: str, phone: str,
+    pants_qty: int, socks_qty: int, logo_3d_qty: int, woven_collar_qty: int, woven_cuff_qty: int, team_name: str, contact_name: str, phone: str,
     needed_by: str, delivery: str, design_brief: str,
   }),
   customer_confirmed: { type: "boolean" },
@@ -56,7 +56,7 @@ export function buildSystem(order: Order, stage: Stage, now = new Date()): strin
 # ข้อมูลร้าน (ตอบได้เฉพาะที่มีในนี้)
 - แบบคอ: ${COLLAR_GROUPS.map((g) => g.names.join(", ")).join(" | ")}
 - เนื้อผ้า: ${Object.keys(FABRICS).join(", ")}
-- ขั้นต่ำ ${MIN_QTY} ตัวต่อลาย คละไซส์และแบบคอในลายเดียวกันได้ ใส่ชื่อและเบอร์ได้
+- ขั้นต่ำ ${MIN_QTY} ตัวต่อลาย คละไซส์และแบบคอในลายเดียวกันได้ ใส่ชื่อและเบอร์ฟรี ออกแบบฟรี แก้แบบได้ไม่จำกัด
 - ไซส์เด็ก CS ถึง CXL ผู้ใหญ่ SS ถึง 10XL ราคาเท่ากันทุกไซส์ รายชื่อ เบอร์ และไซส์ทีละตัวส่งทีหลังได้
 - ใช้เวลาประมาณ 10-12 วันนับจากยืนยันแบบจนเสื้อถึงร้าน ยังไม่รวมเวลาส่งต่อ ห้ามรับปากวันที่แน่นอน
 - มัดจำ ${DEPOSIT_PCT}% ก่อนผลิต ที่เหลือพร้อมค่าส่งจ่ายเมื่อผลิตเสร็จ ก่อนส่งของ ค่าส่งคิดตามจริง แจ้งเมื่อผลิตเสร็จ
@@ -71,6 +71,7 @@ ${PRICE_TABLE_TEXT}
 กรอกทุกอย่างที่รู้จากบทสนทนาทั้งหมด ไม่ใช่แค่ข้อความล่าสุด ไม่รู้ให้ใส่ "" หรือ 0 ห้ามเดา
 - items หนึ่งรายการต่อแบบคอและผ้าหนึ่งชุด collar และ fabric ใช้ชื่อตามข้อมูลร้าน ถ้าลูกค้าต้องการแบบที่ร้านไม่มีให้ใส่คำของลูกค้า design ใช้เมื่อมีมากกว่าหนึ่งลาย
 - needed_by เป็น YYYY-MM-DD หรือ "ไม่รีบ" วันนี้คือ ${bangkokToday(now)}
+- logo_3d_qty, woven_collar_qty (ปกทอ), woven_cuff_qty (ปลายแขนทอ) เป็นจำนวนตัวที่ใส่ ใส่ทุกตัวให้ใช้จำนวนเสื้อ ถ้าลูกค้าพูดแค่ "โลโก้" ให้ถามก่อนว่าต้องการโลโก้ 3D ไหม
 - design_brief สรุปสี ลาย โลโก้ หรือรูปที่ลูกค้าส่งมา
 
 # customer_confirmed
@@ -78,7 +79,7 @@ ${PRICE_TABLE_TEXT}
 
 # owner
 - "takeover" เจ้าของต้องมาตอบเอง: ร้องเรียน ของขาดหรือพิมพ์ผิด ขอคืนเงินหรือยกเลิก ถามสถานะงานเดิม แก้ออเดอร์ที่ยืนยันแล้ว ขอลดราคากว่าตารางเป็นครั้งที่สอง ต่ำกว่าขั้นต่ำแต่ยืนยันจะสั่ง ขอใช้โลโก้สโมสร แบรนด์ หรือตัวการ์ตูน ขอใบกำกับภาษี หรือลูกค้าขอคุยกับคน
-- "ask" คุณตอบไม่ได้แต่ขายต่อได้: คุณสมบัติของเนื้อผ้า ค่าส่งที่แน่นอน ค่าใช้จ่ายของชื่อ เบอร์ หรือโลโก้ หรือเรื่องที่ไม่มีในข้อมูลร้าน บอกลูกค้าตรงๆ ว่าจะถามเจ้าของร้านให้ แล้วคุยเรื่องอื่นต่อ
+- "ask" คุณตอบไม่ได้แต่ขายต่อได้: คุณสมบัติของเนื้อผ้า ค่าส่งที่แน่นอน โลโก้แบบอื่นที่ไม่ใช่โลโก้ 3D คิดเงินไหม หรือเรื่องที่ไม่มีในข้อมูลร้าน บอกลูกค้าตรงๆ ว่าจะถามเจ้าของร้านให้ แล้วคุยเรื่องอื่นต่อ
 - "none" ตอบได้เอง
 เมื่อไม่ใช่ none ให้เขียน owner_reason สั้นๆ ว่าเจ้าของต้องตอบอะไร
 
@@ -92,7 +93,7 @@ ${q.ok ? quoteText(q.quote) : `ยังคิดราคาไม่ได้ 
 ขาดก่อนปิดออเดอร์: ${missing.join(", ") || "ครบแล้ว ให้ส่ง quote และถามยืนยัน"}
 
 ตอบเป็น JSON อย่างเดียวตามรูปแบบนี้
-{"reply":"","attach":[],"order":{"items":[{"design":"","collar":"","fabric":"","qty":0,"long_sleeve_qty":0}],"pants_qty":0,"socks_qty":0,"team_name":"","contact_name":"","phone":"","needed_by":"","delivery":"","design_brief":""},"customer_confirmed":false,"owner":"none","owner_reason":""}`;
+{"reply":"","attach":[],"order":{"items":[{"design":"","collar":"","fabric":"","qty":0,"long_sleeve_qty":0}],"pants_qty":0,"socks_qty":0,"logo_3d_qty":0,"woven_collar_qty":0,"woven_cuff_qty":0,"team_name":"","contact_name":"","phone":"","needed_by":"","delivery":"","design_brief":""},"customer_confirmed":false,"owner":"none","owner_reason":""}`;
 }
 
 const arabic = (s: string) => s.replace(/[๐-๙]/g, (d) => String("๐๑๒๓๔๕๖๗๘๙".indexOf(d)));
@@ -101,7 +102,7 @@ const arabic = (s: string) => s.replace(/[๐-๙]/g, (d) => String("๐๑๒�
 export function checkReply(reply: string, order: Order, customerText: string): string | null {
   const t = arabic(reply);
   const q = quoteOrder(order);
-  const allowed = new Set<number>([20, 50, 80, 130, ...COLLAR_GROUPS.flatMap((g) => g.prices.flatMap((p) => [p, p + 20]))]);
+  const allowed = new Set<number>([20, 40, 45, 50, 80, 130, ...COLLAR_GROUPS.flatMap((g) => g.prices.flatMap((p) => [p, p + 20]))]);
   if (q.ok) {
     for (const n of [q.quote.total, q.quote.deposit, q.quote.balance]) allowed.add(n);
     for (const l of q.quote.lines) allowed.add(l.unit).add(l.amount);

@@ -1,6 +1,6 @@
 // ออเดอร์จากแชท + การคิดราคา (ฟังก์ชันล้วน ไม่แตะฐานข้อมูล) — AI ไม่ได้คิดเลขเอง
 import { z } from "zod";
-import { COLLARS, COLLAR_GROUPS, DEPOSIT_PCT, FABRICS, LONG_SLEEVE, MIN_QTY, PANTS, RUSH_DAYS, SOCKS, TIER_MIN } from "./catalog";
+import { COLLARS, COLLAR_GROUPS, DEPOSIT_PCT, FABRICS, LOGO_3D, LONG_SLEEVE, MIN_QTY, PANTS, RUSH_DAYS, SOCKS, TIER_MIN, WOVEN_COLLAR, WOVEN_CUFF } from "./catalog";
 
 const count = z.coerce.number().int().min(0).max(10_000).catch(0);
 const text = (max: number) => z.string().trim().max(max).catch("");
@@ -12,6 +12,9 @@ export const orderSchema = z.object({
     .catch([]),
   pants_qty: count,
   socks_qty: count,
+  logo_3d_qty: count,
+  woven_collar_qty: count,
+  woven_cuff_qty: count,
   team_name: text(120),
   contact_name: text(120),
   phone: text(30),
@@ -22,6 +25,8 @@ export const orderSchema = z.object({
 export type Order = z.infer<typeof orderSchema>;
 export const EMPTY_ORDER: Order = orderSchema.parse({});
 
+const EXTRA_KEYS = ["pants_qty", "socks_qty", "logo_3d_qty", "woven_collar_qty", "woven_cuff_qty"] as const;
+
 /** รวมข้อมูลใหม่จาก AI เข้ากับของเดิม: ช่องว่างไม่ลบค่าที่ลูกค้าเคยบอก */
 export function mergeOrder(prev: Order, next: Order): Order {
   const merged = { ...prev };
@@ -31,8 +36,7 @@ export function mergeOrder(prev: Order, next: Order): Order {
   if (next.items.length) {
     merged.items = next.items;
     // ของเพิ่มเชื่อค่าใหม่เฉพาะเมื่อ AI ส่งออเดอร์มาครบ เพื่อให้ลูกค้าลดจำนวนเหลือ 0 ได้
-    merged.pants_qty = next.pants_qty;
-    merged.socks_qty = next.socks_qty;
+    for (const key of EXTRA_KEYS) merged[key] = next[key];
   }
   return merged;
 }
@@ -88,6 +92,9 @@ export function quoteOrder(order: Order): QuoteResult {
   add("แขนยาว บวกเพิ่ม", order.items.reduce((s, i) => s + i.long_sleeve_qty, 0), LONG_SLEEVE);
   add("กางเกง", order.pants_qty, PANTS);
   add("ถุงเท้า", order.socks_qty, SOCKS);
+  add("โลโก้ 3D", order.logo_3d_qty, LOGO_3D);
+  add("ปกทอ", order.woven_collar_qty, WOVEN_COLLAR);
+  add("ปลายแขนทอ", order.woven_cuff_qty, WOVEN_CUFF);
 
   const total = lines.reduce((s, l) => s + l.amount, 0);
   const deposit = Math.ceil((total * DEPOSIT_PCT) / 100);
@@ -111,8 +118,7 @@ export function missingToClose(order: Order): string[] {
 export function orderKey(order: Order): string {
   return JSON.stringify([
     order.items.map((i) => [norm(i.design), findCollar(i.collar), findFabric(i.fabric), i.qty, i.long_sleeve_qty]),
-    order.pants_qty,
-    order.socks_qty,
+    EXTRA_KEYS.map((k) => order[k]),
   ]);
 }
 

@@ -8,6 +8,10 @@ export const DEPOSIT_PCT = 50;
 export const LONG_SLEEVE = 50;
 export const PANTS = 130;
 export const SOCKS = 80;
+/** ของเพิ่มที่คิดเงิน (เจ้าของแจ้ง 1 ม.ค. 2570) ชื่อ เบอร์ และออกแบบ ฟรี */
+export const LOGO_3D = 45;
+export const WOVEN_COLLAR = 40;
+export const WOVEN_CUFF = 20;
 export const SHOP_PHONE = "098 282 0845";
 
 export const TIER_MIN = [5, 20, 50, 100] as const;
@@ -36,6 +40,8 @@ export const PRICE_TABLE_TEXT = [
   ...COLLAR_GROUPS.map((g) => `• ${g.names.join(", ")}\n   ${g.prices.join(" / ")} บาท`),
   "",
   `แขนยาวบวกตัวละ ${LONG_SLEEVE} · กางเกงตัวละ ${PANTS} · ถุงเท้าคู่ละ ${SOCKS} บาท`,
+  `โลโก้ 3D ${LOGO_3D} · ปกทอ ${WOVEN_COLLAR} · ปลายแขนทอ ${WOVEN_CUFF} บาทต่อตัว`,
+  "ใส่ชื่อและเบอร์ฟรี ออกแบบฟรี แก้แบบได้ไม่จำกัด",
   `ผ้า${Object.keys(FABRICS).filter((f) => FABRICS[f]).join(" ")} บวกตัวละ 20 บาท ผ้าอื่นไม่คิดเพิ่ม`,
   `สั่งขั้นต่ำ ${MIN_QTY} ตัว ราคาเท่ากันทุกไซส์`,
 ].join("\n");

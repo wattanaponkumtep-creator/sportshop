@@ -74,6 +74,8 @@ test("ราคาตรงกับไฟล์ข้อมูลร้าน",
   assert.equal(total({ items: [item("คอปก", 133)] }), 29260);
   // คละคอในลายเดียวกันนับรวม ของเพิ่มไม่ลด
   assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 4), item("คอปก", 5)], pants_qty: 20, socks_qty: 2 }), 15 * 175 + 5 * 240 + 200 + 2600 + 160);
+  // โลโก้ 3D ปกทอ ปลายแขนทอ คิดต่อตัว
+  assert.equal(total({ items: [item("คอปก", 20)], logo_3d_qty: 20, woven_collar_qty: 20, woven_cuff_qty: 5 }), 4800 + 900 + 800 + 100);
   // คนละลายไม่นับรวม
   assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 0, "A"), item("คอกลม", 15, "ไมโคร", 0, "B")] }), 5400);
   const half = quoteOrder(order({ items: [item("คอกลม", 21)] }));
