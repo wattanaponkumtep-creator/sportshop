@@ -2,7 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { isFacebookImage } from "./messenger-events";
 
-// ต้องตั้ง: FB_PAGE_ID, FB_PAGE_ACCESS_TOKEN, FB_APP_SECRET, FB_APP_ID, FB_VERIFY_TOKEN และ FB_BOT_MODE=on เมื่อพร้อมให้บอทตอบลูกค้าเพจ
+// ต้องตั้ง: FB_PAGE_ACCESS_TOKEN, FB_APP_SECRET, FB_APP_ID, FB_VERIFY_TOKEN และ FB_BOT_MODE=on เมื่อพร้อมให้บอทตอบลูกค้าเพจ
 const GRAPH = `https://graph.facebook.com/${process.env.FB_GRAPH_VERSION?.trim() || "v26.0"}`;
 const MAX_TEXT = 1900; // Messenger จำกัดข้อความละ 2,000 ตัวอักษร
 
@@ -16,9 +16,9 @@ export function verifyMessengerSignature(body: string, header: string | null): b
 
 /** ส่งข้อความหาลูกค้า (ได้ภายใน 24 ชม. หลังลูกค้าทักล่าสุด) คืนข้อความผิดพลาดหรือ null */
 export async function sendMessenger(psid: string, texts: string[], imageUrls: string[] = []): Promise<string | null> {
-  const page = process.env.FB_PAGE_ID?.trim();
+  const page = process.env.FB_PAGE_ID?.trim() || "me"; // token ของเพจระบุเพจอยู่แล้ว
   const token = process.env.FB_PAGE_ACCESS_TOKEN?.trim();
-  if (!page || !token) return "ยังไม่ได้ตั้งค่า Facebook";
+  if (!token) return "ยังไม่ได้ตั้งค่า Facebook";
   const messages: Record<string, unknown>[] = imageUrls.map((url) => ({ attachment: { type: "image", payload: { url } } }));
   for (const text of texts) for (let i = 0; i < text.length; i += MAX_TEXT) messages.push({ text: text.slice(i, i + MAX_TEXT) });
   for (const message of messages) {

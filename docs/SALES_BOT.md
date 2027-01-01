@@ -20,7 +20,7 @@ LINE ไม่แจ้งบอทเมื่อเจ้าของพิม
 ขายราคาเต็ม (ช่อง 5-19 ตัว) ทุกจำนวน ไม่พูดเรื่องส่วนลดถ้าลูกค้าไม่ขอ เมื่อลูกค้าขอลด (`discount_asked`) จึงใช้ราคาช่วง 20 / 50 / 100 ตัว ต่ำกว่านั้นหรือสั่งไม่ถึง 20 ตัว ถามเจ้าของ ทั้งหมดบังคับในโค้ด
 
 ## Facebook
-ตั้งใน Vercel: `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `FB_APP_ID`, `FB_APP_SECRET`, `FB_VERIFY_TOKEN` (และ `FB_GRAPH_VERSION` ถ้าต้องการ)
+ตั้งใน Vercel: `FB_PAGE_ACCESS_TOKEN`, `FB_APP_ID`, `FB_APP_SECRET`, `FB_VERIFY_TOKEN` (`FB_PAGE_ID` และ `FB_GRAPH_VERSION` ไม่บังคับ)
 Webhook: `/api/webhooks/messenger` เลือก `messages` และ `message_echoes`
 ลองก่อน: ยังไม่ตั้ง `FB_BOT_MODE` แล้วให้บัญชีที่ไม่มีหน้าที่ในแอปหรือเพจพิมพ์ `ทดสอบต่อเพจ` ถ้าได้คำตอบ แปลว่ารับและส่งกับคนทั่วไปได้ ข้อความอื่นระบบไม่ยุ่ง
 ถ้าเงียบ ต้องยืนยันธุรกิจและขอ `pages_messaging` แบบ Advanced Access
