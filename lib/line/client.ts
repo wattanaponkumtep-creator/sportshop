@@ -65,6 +65,23 @@ export async function replyLineMessage(replyToken: string, messages: LineMessage
   }
 }
 
+/** แสดงจุดกำลังพิมพ์ในแชท หายเองเมื่อมีข้อความส่งไป พลาดได้ไม่กระทบการตอบ */
+export async function showLineLoading(userId: string): Promise<void> {
+  const token = getEnv("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) return;
+  try {
+    const res = await fetch(`${LINE_API_BASE}/chat/loading/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ chatId: userId, loadingSeconds: 50 }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) console.warn("[line] loading", res.status, await res.text());
+  } catch (err) {
+    console.warn("[line] loading", err instanceof Error ? err.message : err);
+  }
+}
+
 /**
  * Verify LINE webhook signature.
  * https://developers.line.biz/en/reference/messaging-api/#signature-validation

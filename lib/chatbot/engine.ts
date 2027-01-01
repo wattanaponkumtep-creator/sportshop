@@ -29,6 +29,8 @@ export type Inbound = {
   text: string;
   /** ส่งคำตอบให้ลูกค้าคนนี้ (LINE ใช้ reply token ก่อน) */
   reply: (texts: string[]) => Promise<void>;
+  /** แสดงว่ากำลังพิมพ์ ถ้าช่องทางรองรับ */
+  typing?: () => Promise<void>;
 };
 
 export interface Deps {
@@ -58,7 +60,7 @@ export interface Deps {
   siteUrl: string;
 }
 
-const DEBOUNCE_MS = 4000;
+const DEBOUNCE_MS = 2500;
 const ALERT_EVERY_MS = 60 * 60_000;
 const HANDOFF_TEXT = "เรื่องนี้ขอให้เจ้าของร้านมาตอบเองนะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ";
 
@@ -109,7 +111,7 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   if (m.kind === "sticker") return;
 
   // ลูกค้ามักพิมพ์หลายข้อความติดกัน รอให้จบแล้วตอบครั้งเดียว
-  await d.wait(DEBOUNCE_MS);
+  await Promise.all([m.typing?.(), d.wait(DEBOUNCE_MS)]);
   if ((await d.latestCustomerSeq(conv.id)) !== seq) return;
 
   const turns = await d.history(conv.id);

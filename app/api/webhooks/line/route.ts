@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage } from "@/lib/line/client";
+import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage, showLineLoading } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
 
@@ -90,6 +90,7 @@ async function runChatbot(event: LineEvent) {
     await handleInbound({
       channel: "line", externalId: userId, messageId: event.message.id,
       kind: event.message.type, text: event.message.text ?? "",
+      typing: () => showLineLoading(userId),
       reply: async (texts) => {
         const messages = texts.slice(0, 5).map((text) => ({ type: "text" as const, text: text.slice(0, 5000) }));
         const token = replyToken;
