@@ -1,11 +1,17 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { verifyLineSignature, getLineProfile } from "@/lib/line/client";
+import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage } from "@/lib/line/client";
+import { createDeps } from "@/lib/chatbot/deps";
+import { handleInbound } from "@/lib/chatbot/engine";
+
+export const maxDuration = 60;
 
 type LineEvent = {
   type: string;
+  mode?: string;
+  replyToken?: string;
   source?: { userId?: string; type?: string };
-  message?: { type: string; text?: string };
+  message?: { id?: string; type: string; text?: string };
   timestamp?: number;
 };
 
@@ -70,7 +76,32 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // บอทขายทำงานหลังตอบ 200 แล้ว ถ้าบอทพัง การบันทึกด้านบนยังทำงานเหมือนเดิม
+  after(() => Promise.all((body.events ?? []).map(runChatbot)));
+
   return NextResponse.json({ ok: true });
+}
+
+async function runChatbot(event: LineEvent) {
+  const userId = event.source?.userId;
+  if (event.type !== "message" || event.source?.type !== "user" || event.mode === "standby" || !userId || !event.message?.id) return;
+  let replyToken = event.replyToken;
+  try {
+    await handleInbound({
+      channel: "line", externalId: userId, messageId: event.message.id,
+      kind: event.message.type, text: event.message.text ?? "",
+      reply: async (texts) => {
+        const messages = texts.slice(0, 5).map((text) => ({ type: "text" as const, text: text.slice(0, 5000) }));
+        const token = replyToken;
+        replyToken = undefined;
+        if (token && (await replyLineMessage(token, messages)).ok) return;
+        const pushed = await pushLineMessage(userId, messages); // token หมดอายุ
+        if (!pushed.ok) throw new Error(pushed.error);
+      },
+    }, createDeps());
+  } catch (e) {
+    console.error("[chatbot] line", e instanceof Error ? e.message : e);
+  }
 }
 
 export async function GET() {

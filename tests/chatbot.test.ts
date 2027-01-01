@@ -1,0 +1,217 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkReply, type BotReply } from "../lib/chatbot/brain";
+import { handleInbound, ownerRepliedElsewhere, type Conversation, type Deps, type Settings } from "../lib/chatbot/engine";
+import { EMPTY_ORDER, isRush, mergeOrder, quoteOrder, type Order } from "../lib/chatbot/order";
+
+const OWNER = "Uowner";
+const NOW = new Date("2027-01-01T05:00:00Z");
+const order = (o: Partial<Order>): Order => ({ ...EMPTY_ORDER, ...o });
+const item = (collar: string, qty: number, fabric = "ไมโคร", long_sleeve_qty = 0, design = "") => ({ design, collar, fabric, qty, long_sleeve_qty });
+const total = (o: Partial<Order>) => { const r = quoteOrder(order(o)); return r.ok ? r.quote.total : r; };
+const FULL: Partial<Order> = {
+  items: [item("คอกลม", 15)], team_name: "ทีมทดสอบ", phone: "0800000000", needed_by: "2027-02-15", design_brief: "สีน้ำเงินขาว",
+};
+
+/** จำลองฐานข้อมูล แชท และ AI ที่ตอบตามบท */
+function world(mode: Settings["mode"] = "on", existing: string[] = []) {
+  const convs: Conversation[] = [];
+  const msgs: { conv: string; role: string; body: string; ext?: string; seq: number }[] = [];
+  const w = {
+    settings: { mode, ownerLineIds: [OWNER], enabledAt: null } as Settings,
+    script: [] as (Partial<BotReply> | string | Error)[],
+    sent: [] as string[], owner: [] as string[], pushed: [] as string[], quotes: 0, llmCalls: 0, bank: "ธนาคารทดสอบ 000" as string | null,
+    convs, onLlm: null as null | (() => Promise<void>),
+  };
+  const get = (id: string) => convs.find((c) => c.id === id)!;
+  const d: Deps = {
+    async llm() {
+      w.llmCalls++;
+      if (w.onLlm) { const f = w.onLlm; w.onLlm = null; await f(); }
+      const n = w.script.shift();
+      if (n === undefined) throw new Error("บทหมด");
+      if (n instanceof Error) throw n;
+      return typeof n === "string" ? n : JSON.stringify({ reply: "ครับ", attach: [], order: EMPTY_ORDER, customer_confirmed: false, owner: "none", owner_reason: "", ...n });
+    },
+    settings: async () => w.settings,
+    setMode: async (m) => { w.settings.mode = m; },
+    async conversation(channel, externalId) {
+      let c = convs.find((x) => x.externalId === externalId && x.channel === channel);
+      if (!c) {
+        c = { id: `c${convs.length + 1}`, ref: convs.length + 1, channel, externalId, name: "ก", mode: existing.includes(externalId) ? "human" : "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, quotationId: null, lastAlertAt: null, ownerCleared: false };
+        convs.push(c);
+      }
+      return { ...c };
+    },
+    byRef: async (r) => { const c = convs.find((x) => x.ref === r); return c ? { ...c } : null; },
+    save: async (id, p) => { Object.assign(get(id), p); },
+    moveStage: async (id, from, to) => { const c = get(id); if (!from.includes(c.stage)) return false; c.stage = to; return true; },
+    async addMessage(conv, role, _k, body, ext) {
+      if (ext && msgs.some((m) => m.ext === ext)) return null;
+      msgs.push({ conv, role, body, ext, seq: msgs.length + 1 });
+      return msgs.length;
+    },
+    latestCustomerSeq: async (c) => Math.max(0, ...msgs.filter((m) => m.conv === c && m.role === "customer").map((m) => m.seq)),
+    history: async (c) => msgs.filter((m) => m.conv === c).map((m) => ({ role: m.role === "customer" ? "user" as const : "assistant" as const, text: m.body })),
+    createQuotation: async () => { w.quotes++; return { id: "q1", code: "QT700001" }; },
+    noteQuotation: async () => {}, bankInfo: async () => w.bank,
+    push: async (_c, t) => { w.pushed.push(...t); return null; },
+    notifyOwner: async (_s, t) => { w.owner.push(t); },
+    resetConversation: async (id) => { Object.assign(get(id), { mode: "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null }); },
+    wait: async () => {}, now: () => NOW, siteUrl: "https://x",
+  };
+  let n = 0;
+  const say = (text: string, from = "Ucust", kind = "text", id = `m${++n}`) =>
+    handleInbound({ channel: "line", externalId: from, messageId: id, kind, text, reply: async (t) => { w.sent.push(...t); } }, d);
+  return { w, d, say };
+}
+
+test("ราคาตรงกับไฟล์ข้อมูลร้าน", () => {
+  assert.equal(total({ items: [item("คอกลม", 19)] }), 3420);
+  assert.equal(total({ items: [item("คอกลม", 30)] }), 5250);
+  assert.equal(total({ items: [item("คอกลม", 10, "ดรายเทค")] }), 2000);
+  assert.equal(total({ items: [item("คอจีน", 50)] }), 11500);
+  assert.equal(total({ items: [item("คอปก", 133)] }), 29260);
+  // คละคอในลายเดียวกันนับรวม ของเพิ่มไม่ลด
+  assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 4), item("คอปก", 5)], pants_qty: 20, socks_qty: 2 }), 15 * 175 + 5 * 240 + 200 + 2600 + 160);
+  // คนละลายไม่นับรวม
+  assert.equal(total({ items: [item("คอกลม", 15, "ไมโคร", 0, "A"), item("คอกลม", 15, "ไมโคร", 0, "B")] }), 5400);
+  const half = quoteOrder(order({ items: [item("คอกลม", 21)] }));
+  assert.ok(half.ok && half.quote.deposit === 1838 && half.quote.balance === 1837);
+});
+
+test("คิดราคาไม่ได้เมื่อไม่มีในตารางหรือต่ำกว่าขั้นต่ำ", () => {
+  assert.ok(!quoteOrder(order({ items: [item("คอลูกฟูก", 30)] })).ok);
+  assert.ok(!quoteOrder(order({ items: [item("คอกลม", 4)] })).ok);
+  assert.ok(quoteOrder(order({ items: [item("คอปก", 50, "")] })).ok);
+});
+
+test("รวมออเดอร์ไม่ลบข้อมูลเดิม และจับงานด่วน", () => {
+  const m = mergeOrder(order(FULL), order({ phone: "", contact_name: "เอ" }));
+  assert.equal(m.phone, "0800000000");
+  assert.equal(m.items.length, 1);
+  assert.ok(isRush(order({ needed_by: "2027-01-10" }), NOW));
+  assert.ok(!isRush(order({ needed_by: "2027-01-15" }), NOW));
+});
+
+test("ตรวจคำตอบ AI: ยอดผิด เงินเข้า เลขบัญชี", () => {
+  const o = order({ items: [item("คอกลม", 30)] });
+  for (const ok of ["ขั้นต่ำ 5 ตัว มัดจำ 50% ใช้เวลา 10-12 วันครับ", "ตัวละ 175 บาท รวม 5,250 บาทครับ", "รวม 30 ตัวนะครับ", "โทร 098 282 0845 ได้ครับ", "เบอร์ 0811111111 ถูกไหมครับ", "ต้องใช้วันที่ 2027-02-15 ใช่ไหมครับ", "ได้รับข้อมูลแล้วครับ"]) {
+    assert.equal(checkReply(ok, o, "เบอร์ 0811111111"), null, ok);
+  }
+  for (const bad of ["ลดให้เหลือตัวละ 150 บาทครับ", "ตัวละ ๑๕๐ บาท", "ราคา 99 ครับ", "ได้รับเงินเรียบร้อยแล้วครับ", "โอนที่ 123-4-56789-0 ครับ"]) {
+    assert.ok(checkReply(bad, o, ""), bad);
+  }
+});
+
+test("ขายจนจบ: สรุปราคา → ยืนยัน → สลิป → เจ้าของยืนยันเงิน", async () => {
+  const { w, say } = world();
+  w.script = [{ reply: "สนใจแบบไหนครับ", attach: ["price_table"] }, { order: order(FULL) }, { order: order(FULL), customer_confirmed: true }];
+  await say("ราคาเท่าไหร่ครับ");
+  assert.match(w.sent.at(-1)!, /ราคาต่อตัว/);
+  await say("คอกลม 15 ตัว ...");
+  assert.match(w.sent.at(-1)!, /รวม 2,700 บาท[\s\S]*1,350[\s\S]*ยืนยัน/);
+  assert.equal(w.quotes, 0);
+  await say("ยืนยันครับ");
+  assert.equal(w.quotes, 1);
+  assert.match(w.sent.at(-1)!, /โอนมัดจำ 1,350 บาท[\s\S]*ธนาคารทดสอบ/);
+  assert.match(w.owner.at(-1)!, /QT700001[\s\S]*quotations\/q1/);
+  await say("", "Ucust", "image");
+  assert.equal(w.convs[0].stage, "slip_sent");
+  assert.match(w.owner.at(-1)!, /1,350[\s\S]*รับเงิน 1/);
+  await say("รับเงิน 1", OWNER);
+  assert.equal(w.convs[0].stage, "deposit_paid");
+  assert.match(w.pushed[0], /ได้รับมัดจำ/);
+  await say("รับเงิน 1", OWNER);
+  assert.equal(w.pushed.length, 1);
+});
+
+test("ยืนยันพร้อมเปลี่ยนจำนวน ต้องเห็นยอดใหม่ก่อน", async () => {
+  const { w, say } = world();
+  const more = order({ ...FULL, items: [item("คอกลม", 20)] });
+  w.script = [{ order: order(FULL) }, { order: more, customer_confirmed: true }, { order: more, customer_confirmed: true }];
+  await say("a"); await say("เอา 20 ตัว ยืนยัน");
+  assert.equal(w.quotes, 0);
+  assert.match(w.sent.at(-1)!, /3,500/);
+  await say("ยืนยัน");
+  assert.equal(w.quotes, 1);
+});
+
+test("ส่งต่อเจ้าของ แล้วบอทเงียบ จนเจ้าของสั่งต่อ", async () => {
+  const { w, say } = world();
+  w.script = [{ order: order({ items: [item("คอลูกฟูก", 30)] }) }, { order: order({ items: [item("คอลูกฟูก", 30)] }) }];
+  await say("คอลูกฟูก 30 ตัว");
+  assert.equal(w.convs[0].mode, "human");
+  assert.match(w.owner[0], /คอลูกฟูก/);
+  const before = w.sent.length;
+  await say("ยังไงครับ");
+  assert.equal(w.sent.length, before);
+  assert.equal(w.owner.length, 1); // ไม่แจ้งถี่กว่าชั่วโมงละครั้ง
+  await say("ต่อ 1", OWNER);
+  await say("โอเคครับ");
+  assert.equal(w.convs[0].mode, "bot");
+});
+
+test("งานด่วนและ AI ล่มหรือบอกราคาเอง ส่งต่อเจ้าของ", async () => {
+  for (const script of [
+    [{ order: order({ ...FULL, needed_by: "2027-01-08" }) }],
+    [new Error("quota")],
+    ["ไม่ใช่ json", "ยังไม่ใช่"],
+    [{ reply: "ลดให้เหลือตัวละ 100 บาท" }, { reply: "ตัวละ 100 บาทครับ" }],
+  ]) {
+    const { w, say } = world();
+    w.script = script;
+    await say("x");
+    assert.equal(w.convs[0].mode, "human");
+    assert.equal(w.owner.length, 1);
+    assert.doesNotMatch(w.sent.join(), /100 บาท/);
+  }
+});
+
+test("ถามเรื่องที่ไม่รู้: แจ้งเจ้าของแต่ขายต่อ และเจ้าของตอบผ่านบอทได้", async () => {
+  const { w, say } = world();
+  w.script = [{ reply: "ขอถามเจ้าของร้านให้ครับ", owner: "ask", owner_reason: "ผ้าสายฝนร้อนไหม" }];
+  await say("ผ้าสายฝนร้อนไหม");
+  assert.equal(w.convs[0].mode, "bot");
+  assert.match(w.owner[0], /ตอบ 1/);
+  await say("ตอบ 1 ใส่สบายครับ", OWNER);
+  assert.deepEqual(w.pushed, ["ใส่สบายครับ"]);
+});
+
+test("ปิด ทดสอบ เปิด และลูกค้าสั่งคำสั่งเจ้าของไม่ได้", async () => {
+  const { w, say } = world("off");
+  await say("สวัสดี"); assert.equal(w.convs.length, 0);
+  await say("บอท ทดสอบ", OWNER); assert.equal(w.settings.mode, "test");
+  await say("สวัสดี"); assert.equal(w.llmCalls, 0);
+  w.script = [{}, {}];
+  await say("สวัสดี", OWNER); assert.equal(w.llmCalls, 1);
+  await say("บอท เปิด", OWNER); assert.equal(w.settings.mode, "on");
+  await say("บอท ปิด"); assert.equal(w.settings.mode, "on");
+});
+
+test("ไม่ตอบซ้ำ ไม่แทรกลูกค้าเดิม และรวมข้อความที่พิมพ์ติดกัน", async () => {
+  const { w, d, say } = world("on", ["Uold"]);
+  w.script = [{}, { reply: "ตอบรวม" }];
+  await say("a", "Ucust", "text", "same"); await say("a", "Ucust", "text", "same");
+  assert.equal(w.llmCalls, 1);
+  await say("hi", "Uold");
+  assert.equal(w.llmCalls, 1); assert.equal(w.owner.length, 0);
+
+  const two = world();
+  two.w.script = [{ reply: "เก่า" }, { reply: "ใหม่" }];
+  two.w.onLlm = () => two.say("ข้อความที่สอง").then(() => {});
+  await two.say("ข้อความแรก");
+  assert.equal(two.w.sent.length, 1); // ตอบครั้งเดียว
+
+  await ownerRepliedElsewhere("messenger", "fb1", "สวัสดีครับ", "e1", d);
+  assert.equal(w.convs.find((c) => c.externalId === "fb1")!.mode, "human");
+});
+
+test("ไม่มีเลขบัญชีร้าน ไม่ปิดออเดอร์เอง", async () => {
+  const { w, say } = world();
+  w.bank = null;
+  w.script = [{ order: order(FULL) }, { order: order(FULL), customer_confirmed: true }];
+  await say("a"); await say("ยืนยัน");
+  assert.equal(w.quotes, 0);
+  assert.equal(w.convs[0].mode, "human");
+});

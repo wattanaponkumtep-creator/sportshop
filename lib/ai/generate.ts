@@ -67,6 +67,10 @@ export type GenerateOpts = {
   maxTokens?: number;
   model?: string;
   temperature?: number;
+  /** ให้ AI ตอบเป็น JSON ตาม schema นี้ (ผู้เรียกต้องตรวจซ้ำเอง) */
+  jsonSchema?: Record<string, unknown>;
+  /** เลือกเจ้าเอง ถ้ามีคีย์ (ไม่ระบุ = Gemini ก่อน) */
+  prefer?: AiProvider;
 };
 
 function resolveTurns(opts: GenerateOpts): ChatMessage[] {
@@ -78,7 +82,7 @@ function resolveTurns(opts: GenerateOpts): ChatMessage[] {
 }
 
 export async function generateText(opts: GenerateOpts): Promise<AiResult> {
-  const provider = activeProvider();
+  const provider = opts.prefer === "anthropic" && anthropicKey() ? "anthropic" : activeProvider();
   if (!provider) {
     return {
       ok: false,
@@ -180,6 +184,7 @@ async function callGemini(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
     generationConfig: {
       temperature: opts.temperature ?? 0.7,
       maxOutputTokens: opts.maxTokens ?? 1024,
+      ...(opts.jsonSchema ? { responseMimeType: "application/json" } : {}),
     },
   });
 
@@ -268,8 +273,13 @@ async function callClaude(opts: GenerateOpts, turns: ChatMessage[]): Promise<AiR
     },
     body: JSON.stringify({
       model: opts.model ?? DEFAULT_CLAUDE_MODEL,
-      max_tokens: opts.maxTokens ?? 1024,
-      temperature: opts.temperature ?? 0.7,
+      // ไม่ส่ง temperature: Claude รุ่นปัจจุบันตอบ 400 ถ้าไม่ใช่ค่าเริ่มต้น
+      // และการคิดก่อนตอบนับรวมใน max_tokens จึงเผื่อไว้
+      max_tokens: Math.max(opts.maxTokens ?? 1024, 4096),
+      output_config: {
+        effort: "low",
+        ...(opts.jsonSchema ? { format: { type: "json_schema", schema: opts.jsonSchema } } : {}),
+      },
       ...(opts.system ? { system: opts.system } : {}),
       messages: turns.map((t) => ({ role: t.role, content: t.text })),
     }),

@@ -49,6 +49,22 @@ export async function pushLineMessage(userId: string, messages: LineMessage[]): 
   }
 }
 
+/** ตอบกลับด้วย reply token (ไม่นับโควตาข้อความ แต่ token ใช้ได้ครั้งเดียวและหมดอายุเร็ว) */
+export async function replyLineMessage(replyToken: string, messages: LineMessage[]): Promise<{ ok: boolean; error?: string }> {
+  const token = getEnv("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) return { ok: false, error: "LINE_CHANNEL_ACCESS_TOKEN not configured" };
+  try {
+    const res = await fetch(`${LINE_API_BASE}/message/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ replyToken, messages }),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Unknown error" };
+  }
+}
+
 /**
  * Verify LINE webhook signature.
  * https://developers.line.biz/en/reference/messaging-api/#signature-validation

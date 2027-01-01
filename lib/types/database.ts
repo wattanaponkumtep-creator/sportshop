@@ -451,6 +451,42 @@ export interface Quotation {
   created_at: string;
 }
 
+export interface ChatBotSettings {
+  id: number;
+  mode: "off" | "test" | "on";
+  owner_line_ids: string[];
+  enabled_at: string | null;
+  updated_at: string;
+}
+
+export interface ChatConversation {
+  id: string;
+  ref: number;
+  channel: "line" | "messenger";
+  external_id: string;
+  display_name: string | null;
+  mode: "bot" | "human";
+  stage: "selling" | "awaiting_deposit" | "slip_sent" | "deposit_paid";
+  order_data: unknown;
+  quoted_key: string | null;
+  quotation_id: string | null;
+  last_alert_at: string | null;
+  owner_cleared: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessageRow {
+  id: string;
+  seq: number;
+  conversation_id: string;
+  role: "customer" | "bot" | "owner";
+  kind: string;
+  body: string;
+  external_id: string | null;
+  created_at: string;
+}
+
 export interface Mockup {
   id: string;
   job_id: string;
@@ -568,6 +604,9 @@ export type Database = {
       pricing_size_surcharges: TableDef<PricingSizeSurcharge>;
       pricing_addons: TableDef<PricingAddon>;
       quotations: TableDef<Quotation, QuotationsRelationships>;
+      chat_bot_settings: TableDef<ChatBotSettings>;
+      chat_conversations: TableDef<ChatConversation>;
+      chat_messages: TableDef<ChatMessageRow>;
     };
     Views: { [_ in never]: never };
     Functions: {

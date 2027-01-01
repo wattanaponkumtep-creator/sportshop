@@ -1,0 +1,297 @@
+// ลำดับงานของบอทขาย: รับข้อความ → ให้ AI ตอบ → ปิดออเดอร์ → รับสลิป → แจ้งเจ้าของ
+// ไม่ผูกกับ LINE, Facebook หรือฐานข้อมูลโดยตรง เพื่อให้ทดสอบได้โดยไม่แตะระบบจริง
+import { think, type Llm, type Stage, type Turn } from "./brain";
+import { PRICE_TABLE_TEXT, SIZE_CHART_TEXT } from "./catalog";
+import { baht, EMPTY_ORDER, isRush, mergeOrder, missingToClose, orderKey, quoteOrder, quoteText, type Order, type Quote } from "./order";
+
+export type Channel = "line" | "messenger";
+export type Conversation = {
+  id: string;
+  ref: number;
+  channel: Channel;
+  externalId: string;
+  name: string | null;
+  mode: "bot" | "human";
+  stage: Stage;
+  order: Order;
+  quotedKey: string | null;
+  quotationId: string | null;
+  lastAlertAt: string | null;
+  /** เจ้าของดูเรื่องงานด่วนหรือแบบพิเศษแล้วสั่ง "ต่อ" บอทจึงไม่ส่งต่อด้วยเหตุเดิมซ้ำ */
+  ownerCleared: boolean;
+};
+export type Settings = { mode: "off" | "test" | "on"; ownerLineIds: string[]; enabledAt: string | null };
+export type Inbound = {
+  channel: Channel;
+  externalId: string;
+  messageId: string;
+  kind: string; // text, image, sticker, ...
+  text: string;
+  /** ส่งคำตอบให้ลูกค้าคนนี้ (LINE ใช้ reply token ก่อน) */
+  reply: (texts: string[]) => Promise<void>;
+};
+
+export interface Deps {
+  llm: Llm;
+  settings(): Promise<Settings>;
+  setMode(mode: Settings["mode"]): Promise<void>;
+  /** หาหรือสร้างบทสนทนา ลูกค้าที่กำลังคุยกับเจ้าของอยู่ก่อนเปิดบอทจะเริ่มที่ mode human */
+  conversation(channel: Channel, externalId: string, s: Settings): Promise<Conversation>;
+  byRef(ref: number): Promise<Conversation | null>;
+  save(id: string, patch: Partial<Pick<Conversation, "mode" | "stage" | "order" | "quotedKey" | "quotationId" | "lastAlertAt" | "ownerCleared">>): Promise<void>;
+  /** ย้ายขั้นแบบครั้งเดียว คืน false ถ้าขั้นเปลี่ยนไปแล้ว (กันปิดออเดอร์ซ้ำ) */
+  moveStage(id: string, from: Stage[], to: Stage): Promise<boolean>;
+  /** บันทึกข้อความ คืน null ถ้าเคยรับแล้ว */
+  addMessage(convId: string, role: "customer" | "bot" | "owner", kind: string, body: string, externalId?: string): Promise<number | null>;
+  latestCustomerSeq(convId: string): Promise<number>;
+  history(convId: string): Promise<Turn[]>;
+  createQuotation(c: Conversation, q: Quote): Promise<{ id: string; code: string }>;
+  noteQuotation(id: string, note: string): Promise<void>;
+  bankInfo(): Promise<string | null>;
+  /** ส่งหาลูกค้าโดยไม่มี reply token คืนข้อความผิดพลาดถ้าส่งไม่ได้ */
+  push(c: Conversation, texts: string[]): Promise<string | null>;
+  notifyOwner(s: Settings, text: string): Promise<void>;
+  resetConversation(id: string): Promise<void>;
+  wait(ms: number): Promise<void>;
+  now(): Date;
+  siteUrl: string;
+}
+
+const DEBOUNCE_MS = 4000;
+const ALERT_EVERY_MS = 60 * 60_000;
+const HANDOFF_TEXT = "เรื่องนี้ขอให้เจ้าของร้านมาตอบเองนะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ";
+
+const who = (c: Conversation) =>
+  `#${c.ref} ${c.name ?? "ลูกค้า"} (${c.channel === "line" ? "LINE" : "Facebook"})`;
+
+function orderSummary(o: Order): string {
+  const q = quoteOrder(o);
+  return [
+    q.ok ? quoteText(q.quote) : o.items.map((i) => `• ${i.collar || "?"} ${i.fabric} ${i.qty || "?"} ตัว`).join("\n"),
+    o.team_name && `ทีม: ${o.team_name}`,
+    o.contact_name && `ผู้สั่ง: ${o.contact_name}`,
+    o.phone && `โทร: ${o.phone}`,
+    o.needed_by && `ต้องใช้: ${o.needed_by}`,
+    o.delivery && `จัดส่ง: ${o.delivery}`,
+    o.design_brief && `แบบ: ${o.design_brief}`,
+  ].filter(Boolean).join("\n");
+}
+
+const isOwner = (s: Settings, m: Inbound) => m.channel === "line" && s.ownerLineIds.includes(m.externalId);
+
+export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
+  const s = await d.settings();
+  const owner = isOwner(s, m);
+  if (owner && m.kind === "text" && (await ownerCommand(m, s, d))) return;
+  if (s.mode === "off" || (s.mode === "test" && !owner)) return;
+
+  const conv = await d.conversation(m.channel, m.externalId, s);
+  const body = m.kind === "text" ? m.text : `[ลูกค้าส่ง${m.kind === "image" ? "รูปภาพ" : m.kind === "sticker" ? "สติกเกอร์" : "ไฟล์หรือสื่ออื่น"}]`;
+  const seq = await d.addMessage(conv.id, "customer", m.kind, body, m.messageId);
+  if (seq === null) return; // ระบบส่งข้อความเดิมซ้ำ
+
+  if (conv.mode === "human") {
+    // ลูกค้าที่เจ้าของคุยเองอยู่แล้วและบอทไม่เคยส่งต่อ ไม่ต้องแจ้งซ้ำ
+    if (conv.lastAlertAt) await alertOwner(conv, s, d, `ลูกค้าที่รอคุณตอบส่งข้อความเพิ่ม: ${body.slice(0, 300)}`, true);
+    return;
+  }
+
+  if (m.kind === "image" && (await d.moveStage(conv.id, ["awaiting_deposit"], "slip_sent"))) {
+    const q = quoteOrder(conv.order);
+    await send(m, conv, d, ["ได้รับรูปสลิปแล้วครับ รอเจ้าของร้านตรวจยอดเงินสักครู่ แล้วจะแจ้งยืนยันในแชทนี้นะครับ"]);
+    await alertOwner(conv, s, d, [
+      `ลูกค้าส่งรูปหลังขอมัดจำ น่าจะเป็นสลิป ยอดที่ต้องได้ ${q.ok ? baht(q.quote.deposit) : "?"} บาท`,
+      `เปิดแอปธนาคารเช็กเงินเข้าก่อน แล้วพิมพ์ในแชทนี้: รับเงิน ${conv.ref}`,
+    ].join("\n"));
+    return;
+  }
+  if (m.kind === "sticker") return;
+
+  // ลูกค้ามักพิมพ์หลายข้อความติดกัน รอให้จบแล้วตอบครั้งเดียว
+  await d.wait(DEBOUNCE_MS);
+  if ((await d.latestCustomerSeq(conv.id)) !== seq) return;
+
+  const turns = await d.history(conv.id);
+  const merge = (o: Order) => (conv.stage === "selling" ? mergeOrder(conv.order, o) : conv.order);
+  let out = null;
+  try {
+    out = await think(d.llm, conv.order, conv.stage, turns, merge, d.now());
+  } catch (e) {
+    console.error("[chatbot] llm", e instanceof Error ? e.message : e);
+  }
+  if ((await d.latestCustomerSeq(conv.id)) !== seq) return; // มีข้อความใหม่ระหว่างคิด ให้รอบใหม่ตอบ
+
+  if (!out) {
+    await takeover(m, conv, s, d, "AI ตอบไม่ได้หรือคำตอบไม่ผ่านการตรวจ", HANDOFF_TEXT);
+    return;
+  }
+
+  const order = merge(out.order);
+  const q = quoteOrder(order);
+  const key = orderKey(order);
+  const current: Conversation = { ...conv, order };
+
+  if (conv.stage === "selling") {
+    if (out.owner !== "takeover" && !conv.ownerCleared && !q.ok && q.needsOwner) {
+      await d.save(conv.id, { order });
+      await takeover(m, current, s, d, q.needsOwner, "แบบนี้ขอให้เจ้าของร้านเช็กและเสนอราคาให้นะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ");
+      return;
+    }
+    if (out.owner !== "takeover" && !conv.ownerCleared && q.ok && isRush(order, d.now())) {
+      await d.save(conv.id, { order });
+      await takeover(m, current, s, d, `งานด่วน ต้องใช้ ${order.needed_by}`, "วันที่ต้องใช้ค่อนข้างกระชั้น ขอให้เจ้าของร้านเช็กคิวผลิตก่อนนะครับ ผมแจ้งให้แล้ว รบกวนรอสักครู่ครับ");
+      return;
+    }
+    // ยืนยันได้เฉพาะยอดที่ลูกค้าเห็นล่าสุด ไม่ใช่ยอดที่เพิ่งเปลี่ยนในข้อความนี้
+    if (out.owner !== "takeover" && out.customer_confirmed && q.ok && conv.quotedKey === key && !missingToClose(order).length) {
+      await d.save(conv.id, { order });
+      await closeOrder(m, current, q.quote, s, d);
+      return;
+    }
+  }
+
+  if (out.owner === "takeover") {
+    await d.save(conv.id, { order });
+    await takeover(m, current, s, d, out.owner_reason || "ลูกค้าต้องการให้เจ้าของตอบ", out.reply);
+    return;
+  }
+
+  const attach = new Set<string>(out.attach);
+  // ข้อมูลครบแต่ลูกค้ายังไม่เห็นยอดล่าสุด ให้แนบสรุปเสมอ ไม่อย่างนั้นจะยืนยันไม่ได้
+  const ready = conv.stage === "selling" && q.ok && !missingToClose(order).length;
+  if (ready && conv.quotedKey !== key) attach.add("quote");
+  const texts = [out.reply];
+  if (attach.has("price_table")) texts.push(PRICE_TABLE_TEXT);
+  if (attach.has("size_chart")) texts.push(SIZE_CHART_TEXT);
+  const showQuote = attach.has("quote") && q.ok;
+  if (showQuote) texts.push(quoteText(q.quote) + (ready ? "\n\nถ้าถูกต้องแล้ว พิมพ์ว่า ยืนยัน ได้เลยครับ" : ""));
+
+  await send(m, current, d, texts);
+  await d.save(conv.id, { order, ...(showQuote ? { quotedKey: key } : {}) });
+  if (out.owner === "ask") {
+    await alertOwner(current, s, d, `ลูกค้าถาม: ${out.owner_reason || body}\nตอบผ่านบอทได้ พิมพ์: ตอบ ${conv.ref} ข้อความ`);
+  }
+}
+
+async function send(m: Inbound, c: Conversation, d: Deps, texts: string[]) {
+  try {
+    await m.reply(texts);
+  } catch (e) {
+    const s = await d.settings();
+    await d.notifyOwner(s, `${who(c)}\nบอทส่งข้อความหาลูกค้าไม่สำเร็จ ช่วยตอบเองในแชทร้านครับ`);
+    throw e;
+  }
+  await d.addMessage(c.id, "bot", "text", texts.join("\n\n"));
+}
+
+async function closeOrder(m: Inbound, c: Conversation, q: Quote, s: Settings, d: Deps) {
+  const bank = await d.bankInfo();
+  if (!bank) {
+    await takeover(m, c, s, d, "ลูกค้ายืนยันออเดอร์ แต่ยังไม่ได้ใส่บัญชีร้านในหน้าตั้งค่า", HANDOFF_TEXT);
+    return;
+  }
+  if (!(await d.moveStage(c.id, ["selling"], "awaiting_deposit"))) return;
+  const test = isOwner(s, m);
+  const quotation = test ? null : await d.createQuotation(c, q);
+  if (quotation) await d.save(c.id, { quotationId: quotation.id });
+  await send(m, c, d, [
+    `รับออเดอร์แล้วครับ${quotation ? ` เลขที่ ${quotation.code}` : ""}\n\n${quoteText(q)}`,
+    `โอนมัดจำ ${baht(q.deposit)} บาท ได้ที่\n${bank}\n\nโอนแล้วส่งรูปสลิปในแชทนี้ได้เลยครับ หลังร้านยืนยันยอด เจ้าของร้านจะออกแบบและส่งให้ตรวจก่อนผลิตครับ`,
+  ]);
+  await alertOwner(c, s, d, [
+    `${test ? "[ทดสอบ] " : ""}ปิดออเดอร์ได้แล้ว รอมัดจำ ${quotation?.code ?? ""}`,
+    orderSummary(c.order),
+    quotation && `${d.siteUrl}/quotations/${quotation.id}`,
+  ].filter(Boolean).join("\n"));
+}
+
+async function takeover(m: Inbound, c: Conversation, s: Settings, d: Deps, reason: string, reply: string) {
+  await send(m, c, d, [reply]);
+  await d.save(c.id, { mode: "human" });
+  const summary = orderSummary(c.order);
+  await alertOwner(c, s, d, [
+    `ต้องให้คุณตอบเอง: ${reason}`,
+    m.text && `ข้อความล่าสุด: ${m.text.slice(0, 300)}`,
+    summary,
+    `บอทหยุดตอบคนนี้แล้ว ตอบในแชทร้านได้เลย เสร็จแล้วพิมพ์: ต่อ ${c.ref}`,
+  ].filter(Boolean).join("\n"));
+}
+
+async function alertOwner(c: Conversation, s: Settings, d: Deps, text: string, throttle = false) {
+  const now = d.now();
+  if (throttle && c.lastAlertAt && now.getTime() - Date.parse(c.lastAlertAt) < ALERT_EVERY_MS) return;
+  await d.notifyOwner(s, `${who(c)}\n${text}`);
+  await d.save(c.id, { lastAlertAt: now.toISOString() });
+}
+
+/** ร้านตอบลูกค้าเองในกล่องข้อความ Facebook → บอทหยุดตอบคนนั้น */
+export async function ownerRepliedElsewhere(channel: Channel, externalId: string, text: string, messageId: string, d: Deps) {
+  const s = await d.settings();
+  if (s.mode !== "on") return;
+  const c = await d.conversation(channel, externalId, s);
+  if ((await d.addMessage(c.id, "owner", "text", text, messageId)) === null) return;
+  if (c.mode === "bot") await d.save(c.id, { mode: "human" });
+}
+
+const HELP = [
+  "คำสั่งของเจ้าของร้าน",
+  "บอท เปิด / บอท ทดสอบ / บอท ปิด",
+  "รับเงิน 12 = มัดจำของลูกค้า #12 เข้าแล้ว",
+  "ตอบ 12 ข้อความ = ส่งข้อความถึงลูกค้า #12",
+  "หยุด 12 = คุณคุยเอง   ต่อ 12 = ให้บอทคุยต่อ",
+  "เริ่มใหม่ = ล้างแชททดสอบของคุณ",
+].join("\n");
+
+async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> {
+  const text = m.text.trim();
+  const say = async (t: string) => { await m.reply([t]); return true; };
+
+  if (/^(คำสั่ง|บอท)$/.test(text)) return say(`${HELP}\n\nตอนนี้บอท: ${{ off: "ปิด", test: "ทดสอบ (ตอบเฉพาะคุณ)", on: "เปิด" }[s.mode]}`);
+  const mode = text.match(/^บอท\s*(เปิด|ทดสอบ|ปิด)$/)?.[1];
+  if (mode) {
+    await d.setMode(mode === "เปิด" ? "on" : mode === "ทดสอบ" ? "test" : "off");
+    return say({
+      เปิด: "เปิดบอทแล้ว ตอบลูกค้าใหม่ทุกคน คนที่คุยกับคุณใน 14 วันที่ผ่านมาบอทจะไม่แทรก",
+      ทดสอบ: "โหมดทดสอบ บอทตอบเฉพาะคุณ ลองทักเหมือนเป็นลูกค้าได้เลย",
+      ปิด: "ปิดบอทแล้ว",
+    }[mode]!);
+  }
+  if (text === "เริ่มใหม่") {
+    const c = await d.conversation(m.channel, m.externalId, s);
+    await d.resetConversation(c.id);
+    return say("ล้างแชททดสอบแล้ว");
+  }
+
+  const cmd = text.match(/^(รับเงิน|หยุด|ต่อ|ตอบ)\s*#?(\d+)(?:\s+([\s\S]+))?$/);
+  if (!cmd) return false;
+  const [, action, ref, rest] = cmd;
+  const c = await d.byRef(Number(ref));
+  if (!c) return say(`ไม่พบลูกค้า #${ref}`);
+
+  if (action === "หยุด" || action === "ต่อ") {
+    await d.save(c.id, action === "ต่อ" ? { mode: "bot", ownerCleared: true } : { mode: "human" });
+    return say(`${who(c)}: ${action === "ต่อ" ? "บอทคุยต่อแล้ว" : "บอทหยุดแล้ว คุณคุยเอง"}`);
+  }
+  if (action === "ตอบ") {
+    if (!rest) return say(`พิมพ์ข้อความต่อท้ายด้วย เช่น ตอบ ${ref} ผ้าไมโครใส่สบายครับ`);
+    const error = await d.push(c, [rest]);
+    if (error) return say(`ส่งไม่สำเร็จ: ${error}`);
+    await d.addMessage(c.id, "owner", "text", rest);
+    return say(`ส่งถึง ${who(c)} แล้ว`);
+  }
+  // รับเงิน
+  if (!(await d.moveStage(c.id, ["awaiting_deposit", "slip_sent"], "deposit_paid"))) {
+    return say(`${who(c)} ไม่ได้อยู่ขั้นรอมัดจำ หรือยืนยันไปแล้ว`);
+  }
+  if (c.quotationId) await d.noteQuotation(c.quotationId, "ได้รับมัดจำแล้ว (เจ้าของยืนยันทาง LINE)");
+  const thanks = "ร้านได้รับมัดจำเรียบร้อยแล้ว ขอบคุณครับ เจ้าของร้านจะออกแบบและส่งให้ตรวจในแชทนี้ก่อนผลิต ระหว่างนี้ส่งรายชื่อ เบอร์ และไซส์ทีละตัวมาได้เลยครับ";
+  const error = await d.push(c, [thanks]);
+  if (!error) await d.addMessage(c.id, "bot", "text", thanks);
+  return say([
+    `บันทึกมัดจำ ${who(c)} แล้ว${error ? ` แต่ส่งข้อความถึงลูกค้าไม่สำเร็จ: ${error}` : " และแจ้งลูกค้าแล้ว"}`,
+    c.quotationId && `กดแปลงเป็นงานได้ที่ ${d.siteUrl}/quotations/${c.quotationId}`,
+    c.order.design_brief && `บรีฟแบบ: ${c.order.design_brief}`,
+  ].filter(Boolean).join("\n"));
+}
+
+export { EMPTY_ORDER };
