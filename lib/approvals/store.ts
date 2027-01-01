@@ -1,0 +1,174 @@
+import "server-only";
+// เชื่อมคิวอนุมัติเข้ากับฐานข้อมูลและ LINE
+import { createServiceClient } from "@/lib/supabase/server";
+import { pushLineMessage } from "@/lib/line/client";
+import { summarizeJobPayments } from "@/lib/jobs/payment-status";
+import { announceReady, meeting, type JobBrief, type JobFacts, type Message, type Mode, type Row, type Store } from "./core";
+
+function must<T>(res: { data: T; error: { message: string } | null }): T {
+  if (res.error) throw new Error(res.error.message);
+  return res.data;
+}
+
+type Money = {
+  sale_price: number; discount: number; customer_shipping_fee: number; payments: { type: string; amount: number }[];
+};
+type BriefRow = Money & {
+  job_code: string; job_label: string | null; status: string; quantity: number; due_date: string | null;
+  cost: number; factory_cost_paid_at: string | null;
+};
+type FactsRow = BriefRow & {
+  id: string; delivery_method: string | null; delivery_address: string | null; sheet_url: string | null;
+  received_check_at: string | null; production_options: string[] | null;
+  customers: { name: string } | null;
+  job_items: { name: string | null; number: string | null; size: string | null; note: string | null; item_type: string | null; quantity: number | null }[];
+  job_line_items: { product_type: string | null; collar_type: string | null; description: string | null; quantity: number; position: number }[];
+  mockups: { id: string; status: string; version: number }[];
+  factory_jobs: { portal_token: string | null }[];
+};
+type ApprovalRow = {
+  id: string; ref: number; job_id: string; gate: Row["gate"]; status: Row["status"];
+  shown_key: string | null; shown_complete: boolean; core_key: string | null; reason: string | null;
+};
+
+const BRIEF = "job_code, job_label, status, quantity, due_date, sale_price, discount, customer_shipping_fee, cost, factory_cost_paid_at, payments(type, amount)";
+
+function toBrief(r: BriefRow): JobBrief {
+  const { net, paid } = summarizeJobPayments(r, r.payments);
+  return {
+    code: r.job_code, label: r.job_label?.trim() || null, status: r.status, quantity: r.quantity, dueDate: r.due_date,
+    net, paid, cost: Number(r.cost), factoryPaid: !!r.factory_cost_paid_at,
+  };
+}
+
+function toFacts(r: FactsRow): JobFacts {
+  const items = r.job_items;
+  // ถุงเท้าสั่งแยกเป็นคู่ ไม่นับเป็นจำนวนเสื้อและไม่ต้องมีไซส์
+  const shirts = items.filter((i) => i.item_type?.trim() !== "ถุงเท้า");
+  const mockup = r.mockups.filter((m) => m.status === "approved").sort((a, b) => b.version - a.version)[0];
+  return {
+    ...toBrief(r), id: r.id, customer: r.customers?.name ?? "-", shippingFee: Number(r.customer_shipping_fee),
+    deliveryMethod: r.delivery_method?.trim() || null, address: r.delivery_address?.trim() || null, sheetUrl: r.sheet_url?.trim() || null,
+    roster: {
+      rows: items.length,
+      qty: shirts.reduce((n, i) => n + (i.quantity ?? 1), 0),
+      noSize: shirts.filter((i) => !i.size?.trim()).length,
+      sig: items.map((i) => [i.name, i.number, i.size, i.item_type, i.quantity, i.note].join("|")).sort().join("\n"),
+    },
+    approvedMockupId: mockup?.id ?? null, receivedChecked: !!r.received_check_at,
+    options: r.production_options ?? [],
+    lines: [...r.job_line_items].sort((a, b) => a.position - b.position).filter((l) => l.quantity > 0)
+      .map((l) => `${[l.product_type, l.collar_type, l.description].filter((x) => x?.trim()).join(" ") || "เสื้อ"} ${l.quantity} ตัว`),
+    portalToken: r.factory_jobs.find((f) => f.portal_token)?.portal_token ?? null,
+  };
+}
+
+export function createStore(): Store {
+  const db = createServiceClient();
+  return {
+    async mode() {
+      // ก่อนรัน migration 0045 ยังไม่มีคอลัมน์นี้ ให้ถือว่าปิด
+      const row = must(await db.from("chat_bot_settings").select("*").eq("id", 1).maybeSingle()) as { approvals_mode?: Mode } | null;
+      return row?.approvals_mode ?? "off";
+    },
+    async setMode(mode) {
+      must(await db.from("job_approvals").delete().eq("is_test", true).select("id"));
+      must(await db.from("chat_bot_settings").update({ approvals_mode: mode } as never).eq("id", 1).select("id"));
+    },
+    async jobs(statuses) {
+      const rows = must(await db.from("jobs").select(`id, ${BRIEF}, delivery_method, delivery_address, sheet_url, received_check_at, production_options,
+        customers(name), job_items(name, number, size, note, item_type, quantity),
+        job_line_items(product_type, collar_type, description, quantity, position),
+        mockups(id, status, version), factory_jobs(portal_token)`).in("status", statuses as never));
+      return ((rows ?? []) as unknown as FactsRow[]).map(toFacts);
+    },
+    async briefs() {
+      const rows = must(await db.from("jobs").select(BRIEF).neq("status", "cancelled").order("created_at", { ascending: false }).limit(1000));
+      return ((rows ?? []) as unknown as BriefRow[]).map(toBrief);
+    },
+    async sales() {
+      const rows = (must(await db.from("chat_conversations").select("mode, stage, last_alert_at, external_id")) ?? []) as unknown as
+        { mode: string; stage: string; last_alert_at: string | null; external_id: string }[];
+      const s = must(await db.from("chat_bot_settings").select("owner_line_ids").eq("id", 1).maybeSingle()) as { owner_line_ids: string[] } | null;
+      const real = rows.filter((r) => !s?.owner_line_ids.includes(r.external_id)); // ไม่นับแชทที่เจ้าของใช้ทดสอบ
+      return {
+        waitingReply: real.filter((r) => r.mode === "human" && r.last_alert_at).length,
+        designing: real.filter((r) => r.stage === "designing").length,
+        slips: real.filter((r) => r.stage === "slip_sent").length,
+      };
+    },
+    async rows(test) {
+      const rows = (must(await db.from("job_approvals").select("*").eq("is_test", test)) ?? []) as unknown as ApprovalRow[];
+      return rows.map((r) => ({
+        id: r.id, ref: r.ref, jobId: r.job_id, gate: r.gate, status: r.status,
+        shownKey: r.shown_key, shownComplete: r.shown_complete, coreKey: r.core_key, reason: r.reason,
+      }));
+    },
+    async create(jobId, gate, test) {
+      const { error } = await db.from("job_approvals").insert({ job_id: jobId, gate, is_test: test } as never);
+      if (error && error.code !== "23505") throw new Error(error.message); // 23505 = อีกคำขอสร้างไปก่อนแล้ว
+    },
+    async update(id, from, p) {
+      const now = new Date().toISOString();
+      const patch: Record<string, unknown> = { updated_at: now };
+      if (p.status !== undefined) { patch.status = p.status; patch.decided_at = p.status === "approved" || p.status === "sent_back" ? now : null; }
+      if (p.shownKey !== undefined) patch.shown_key = p.shownKey;
+      if (p.shownComplete !== undefined) patch.shown_complete = p.shownComplete;
+      if (p.coreKey !== undefined) patch.core_key = p.coreKey;
+      if (p.reason !== undefined) patch.reason = p.reason;
+      const rows = must(await db.from("job_approvals").update(patch as never).eq("id", id).eq("status", from).select("id"));
+      return (rows ?? []).length > 0;
+    },
+    async timeline(jobId, description) {
+      const { error } = await db.from("job_timeline").insert({ job_id: jobId, event_type: "ceo_approval", description } as never);
+      if (error) console.error("[approvals] timeline", error.message);
+    },
+    now: () => new Date(),
+    siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""),
+  };
+}
+
+export async function ownerIds(): Promise<string[]> {
+  const row = must(await createServiceClient().from("chat_bot_settings").select("owner_line_ids").eq("id", 1).maybeSingle()) as { owner_line_ids: string[] } | null;
+  return row?.owner_line_ids ?? [];
+}
+
+async function pushOwners(messages: Message[], template: string): Promise<boolean> {
+  const db = createServiceClient();
+  let ok = false;
+  for (const id of await ownerIds()) {
+    const r = await pushLineMessage(id, messages);
+    ok ||= r.ok;
+    if (!r.ok) console.error("[approvals] push", r.status, r.error);
+    await db.from("notifications").insert({
+      customer_id: null, channel: "line_oa", template,
+      payload: { user_id: id, text: messages.map((m) => (m.type === "text" ? m.text : m.altText)).join("\n") },
+      status: r.ok ? "sent" : "failed", sent_at: r.ok ? new Date().toISOString() : null,
+    } as never);
+  }
+  return ok;
+}
+
+/** เรียกหลังบันทึกข้อมูลงาน ระบบอนุมัติพังต้องไม่กระทบการบันทึก */
+export async function notifyApprovals(jobId: string): Promise<void> {
+  try {
+    await announceReady(createStore(), jobId, (m) => pushOwners(m, "approval_request"));
+  } catch (e) {
+    console.error("[approvals]", e instanceof Error ? e.message : e);
+  }
+}
+
+/** ส่งประชุมทีมตอนเช้า คืนรายชื่อ LINE ที่ได้รับแล้ว เพื่อไม่ส่งสรุปแบบเดิมซ้ำ */
+export async function sendMorningMeeting(): Promise<string[]> {
+  try {
+    const s = createStore();
+    if ((await s.mode()) !== "on") return [];
+    const m = await meeting(s, false);
+    if (!(await pushOwners(m.messages, "team_meeting"))) return [];
+    await m.shown();
+    return await ownerIds();
+  } catch (e) {
+    console.error("[approvals] meeting", e instanceof Error ? e.message : e);
+    return [];
+  }
+}

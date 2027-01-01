@@ -2,6 +2,7 @@ import "server-only";
 import { createServiceClient } from "@/lib/supabase/server";
 import { pushLineMessage, isLineConfigured } from "@/lib/line/client";
 import { JOB_STATUS_LABEL } from "@/lib/constants";
+import { sendMorningMeeting } from "@/lib/approvals/store";
 
 export async function buildAdminDigestMessage(): Promise<string> {
   const supabase = createServiceClient();
@@ -122,15 +123,19 @@ export async function sendDailyDigestToAllAdmins() {
     if (r.line_user_id && !byId.has(r.line_user_id)) byId.set(r.line_user_id, r.name);
   }
 
-  const targets = Array.from(byId.entries()).map(([line_user_id, name]) => ({ line_user_id, name }));
+  const all = Array.from(byId.entries()).map(([line_user_id, name]) => ({ line_user_id, name }));
 
-  if (targets.length === 0) {
+  // เมื่อเปิดระบบอนุมัติ เจ้าของได้ประชุมทีมแทนสรุปแบบเดิม ผู้รับคนอื่นได้แบบเดิม
+  const met = new Set(await sendMorningMeeting());
+  const targets = all.filter((t) => !met.has(t.line_user_id));
+
+  if (all.length === 0) {
     return { ok: false as const, error: "ยังไม่มีผู้รับ — เพิ่ม LINE ID ใน Settings" };
   }
 
   const message = await buildAdminDigestMessage();
 
-  let sent = 0;
+  let sent = met.size;
   const failures: string[] = [];
 
   for (const t of targets) {
@@ -148,5 +153,5 @@ export async function sendDailyDigestToAllAdmins() {
     });
   }
 
-  return { ok: true as const, sent, total: targets.length, failures: failures.length > 0 ? failures : undefined };
+  return { ok: true as const, sent, total: targets.length + met.size, failures: failures.length > 0 ? failures : undefined };
 }

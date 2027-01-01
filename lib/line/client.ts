@@ -5,7 +5,8 @@ const LINE_API_BASE = "https://api.line.me/v2/bot";
 
 export type LineMessage =
   | { type: "text"; text: string }
-  | { type: "sticker"; packageId: string; stickerId: string };
+  | { type: "sticker"; packageId: string; stickerId: string }
+  | { type: "flex"; altText: string; contents: Record<string, unknown> };
 
 function getEnv(name: string): string | null {
   return process.env[name]?.trim() || null;

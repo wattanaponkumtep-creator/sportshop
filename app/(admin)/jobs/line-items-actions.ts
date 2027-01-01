@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { after } from "next/server";
+import { notifyApprovals } from "@/lib/approvals/store";
 import { createClient } from "@/lib/supabase/server";
 
 const lineItemSchema = z.object({
@@ -57,6 +59,7 @@ export async function saveLineItems(jobId: string, items: LineItemInput[]) {
 
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/reports");
+  after(() => notifyApprovals(jobId));
   return { ok: true as const };
 }
 

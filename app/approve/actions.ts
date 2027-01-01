@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { after } from "next/server";
+import { notifyApprovals } from "@/lib/approvals/store";
 import { createServiceClient } from "@/lib/supabase/server";
 
 const checklistSchema = z.object({
@@ -52,5 +54,7 @@ export async function submitMockupDecision(input: DecisionInput) {
   if (result && result.ok === false) return { ok: false as const, error: result.error ?? "ไม่สำเร็จ" };
 
   revalidatePath(`/approve/${parsed.data.token}`);
+  const { data: mockup } = await supabase.from("mockups").select("job_id").eq("approval_token", parsed.data.token).maybeSingle();
+  if (mockup) after(() => notifyApprovals(mockup.job_id));
   return { ok: true as const };
 }

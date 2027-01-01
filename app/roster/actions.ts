@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { after } from "next/server";
+import { notifyApprovals } from "@/lib/approvals/store";
 import { createServiceClient } from "@/lib/supabase/server";
 
 const rowSchema = z.object({
@@ -55,5 +57,6 @@ export async function submitRoster(input: RosterInput) {
   });
 
   revalidatePath(`/roster/${parsed.data.token}`);
+  after(() => notifyApprovals(job.id));
   return { ok: true as const, count: rows.length };
 }

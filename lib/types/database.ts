@@ -457,6 +457,24 @@ export interface ChatBotSettings {
   owner_line_ids: string[];
   enabled_at: string | null;
   updated_at: string;
+  /** มีหลังรัน migration 0045 */
+  approvals_mode?: "off" | "test" | "on";
+}
+
+export interface JobApproval {
+  id: string;
+  ref: number;
+  job_id: string;
+  gate: "factory" | "shipping";
+  is_test: boolean;
+  status: "pending" | "approved" | "sent_back" | "closed";
+  shown_key: string | null;
+  shown_complete: boolean;
+  core_key: string | null;
+  reason: string | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ChatConversation {
@@ -605,6 +623,7 @@ export type Database = {
       pricing_addons: TableDef<PricingAddon>;
       quotations: TableDef<Quotation, QuotationsRelationships>;
       chat_bot_settings: TableDef<ChatBotSettings>;
+      job_approvals: TableDef<JobApproval>;
       chat_conversations: TableDef<ChatConversation>;
       chat_messages: TableDef<ChatMessageRow>;
     };

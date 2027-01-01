@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { after } from "next/server";
+import { notifyApprovals } from "@/lib/approvals/store";
 import { createClient } from "@/lib/supabase/server";
 import { r2PublicUrl, r2Delete } from "@/lib/storage/r2";
 import { netAmount } from "@/lib/jobs/payment-status";
@@ -105,6 +107,7 @@ export async function addPayment(jobId: string, input: PaymentInput) {
   });
 
   revalidatePayments(jobId);
+  after(() => notifyApprovals(jobId));
   return { ok: true as const };
 }
 
@@ -155,6 +158,7 @@ export async function updatePayment(paymentId: string, jobId: string, input: Pay
   });
 
   revalidatePayments(jobId);
+  after(() => notifyApprovals(jobId));
   return { ok: true as const };
 }
 

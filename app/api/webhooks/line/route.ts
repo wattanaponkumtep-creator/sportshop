@@ -3,6 +3,8 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { verifyLineSignature, getLineProfile, pushLineMessage, replyLineMessage, showLineLoading } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
+import { createStore, ownerIds } from "@/lib/approvals/store";
+import { isApprovalText, ownerCommand, type Message } from "@/lib/approvals/core";
 
 export const maxDuration = 60;
 
@@ -86,6 +88,28 @@ async function runChatbot(event: LineEvent) {
   const userId = event.source?.userId;
   if (event.type !== "message" || event.source?.type !== "user" || event.mode === "standby" || !userId || !event.message?.id) return;
   let replyToken = event.replyToken;
+  const sendOwner = async (messages: Message[]) => {
+    const token = replyToken;
+    replyToken = undefined;
+    if (token && (await replyLineMessage(token, messages)).ok) return;
+    const pushed = await pushLineMessage(userId, messages);
+    if (!pushed.ok) throw new Error(pushed.error);
+  };
+  // คำสั่งอนุมัติงานของเจ้าของร้าน ข้อความอื่นทั้งหมดไปที่บอทขายเหมือนเดิม
+  const text = event.message.type === "text" ? event.message.text ?? "" : "";
+  if (isApprovalText(text)) {
+    let owner = false;
+    try {
+      owner = (await ownerIds()).includes(userId);
+      if (owner && (await ownerCommand(text, createStore(), sendOwner))) return;
+    } catch (e) {
+      console.error("[approvals] line", e instanceof Error ? e.message : e);
+      if (owner) {
+        await sendOwner([{ type: "text", text: "ระบบอนุมัติขัดข้อง ยังไม่ได้บันทึก ลองใหม่อีกครั้งครับ" }]).catch(() => {});
+        return;
+      }
+    }
+  }
   try {
     await handleInbound({
       channel: "line", externalId: userId, messageId: event.message.id,
