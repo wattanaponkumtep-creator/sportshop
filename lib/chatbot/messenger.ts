@@ -52,13 +52,21 @@ export async function checkFacebookSetup(): Promise<string> {
   const get = async (path: string, token: string) => {
     try {
       const res = await fetch(`${GRAPH}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) });
-      const body = (await res.json()) as { id?: string; error?: { code?: number } };
-      return body.id ?? `error ${body.error?.code ?? res.status}`;
+      const body = (await res.json()) as { id?: string; error?: { code?: number; error_subcode?: number; message?: string } };
+      // ข้อความของ Meta บางแบบพิมพ์ token กลับมา จึงตัดคำยาวออก
+      return body.id ?? `error ${body.error?.code ?? res.status}/${body.error?.error_subcode ?? "-"} ${(body.error?.message ?? "").replace(/[\w|]{16,}/g, "***").slice(0, 160)}`;
     } catch { return "ติดต่อไม่ได้"; }
   };
+  // บอกแค่รูปแบบ เพื่อหาค่าที่วางผิดช่องหรือคัดลอกไม่ครบ
+  const shape = [
+    `app id ${/^\d{14,17}$/.test(env("FB_APP_ID")!) ? "รูปแบบถูก" : `รูปแบบผิด ยาว ${env("FB_APP_ID")!.length}`}`,
+    `secret ${/^[0-9a-f]{32}$/.test(env("FB_APP_SECRET")!) ? "รูปแบบถูก" : `รูปแบบผิด ยาว ${env("FB_APP_SECRET")!.length}`}`,
+    `token ${/^EAA\w{80,}$/.test(env("FB_PAGE_ACCESS_TOKEN")!) ? "รูปแบบถูก" : "รูปแบบผิด"} ยาว ${env("FB_PAGE_ACCESS_TOKEN")!.length}`,
+    `app id ตรงกับเลขเพจ: ${env("FB_APP_ID") === PAGE_ID ? "ใช่" : "ไม่"}`,
+  ].join(", ");
   const [page, app] = await Promise.all([
     get("me?fields=id", env("FB_PAGE_ACCESS_TOKEN")!),
     get(`${env("FB_APP_ID")}?fields=id`, `${env("FB_APP_ID")}|${env("FB_APP_SECRET")}`),
   ]);
-  return `token เพจ: ${page === PAGE_ID ? "ถูกเพจ" : `ไม่ตรง (${page})`} / app id และ secret: ${app === env("FB_APP_ID") ? "ถูก" : `ไม่ถูก (${app})`}`;
+  return `${shape} / token เพจ: ${page === PAGE_ID ? "ถูกเพจ" : `ไม่ตรง (${page})`} / app id และ secret: ${app === env("FB_APP_ID") ? "ถูก" : `ไม่ถูก (${app})`}`;
 }
