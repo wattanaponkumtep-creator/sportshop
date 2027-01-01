@@ -72,3 +72,25 @@ export async function checkFacebookSetup(): Promise<string> {
     ].join(" / ");
   } catch { return `${shape} / ติดต่อ Meta ไม่ได้`; }
 }
+
+/** ผูก webhook ของแอปและเพจมาที่ SportShop เท่านั้น ทำซ้ำได้ คืนเฉพาะผล ไม่มีค่าลับ */
+export async function connectPage(callbackUrl: string): Promise<string> {
+  const env = (k: string) => process.env[k]?.trim() ?? "";
+  const fields = "messages,message_echoes";
+  const call = async (method: "GET" | "POST", path: string, token: string, body?: Record<string, string>) => {
+    try {
+      const res = await fetch(`${GRAPH}/${path}`, {
+        method, headers: { Authorization: `Bearer ${token}` }, body: body && new URLSearchParams(body), signal: AbortSignal.timeout(20_000),
+      });
+      const r = (await res.json()) as { success?: boolean; data?: unknown; error?: { code?: number; message?: string } };
+      // ข้อความของ Meta บางแบบพิมพ์ token กลับมา จึงตัดคำยาวออก
+      if (r.error) return `error ${r.error.code} ${(r.error.message ?? "").replace(/[\w|]{30,}/g, "***").slice(0, 250)}`;
+      return r.success ? "สำเร็จ" : JSON.stringify(r.data ?? null).slice(0, 600);
+    } catch { return "ติดต่อ Meta ไม่ได้"; }
+  };
+  const app = `${env("FB_APP_ID")}|${env("FB_APP_SECRET")}`, page = env("FB_PAGE_ACCESS_TOKEN");
+  const a = await call("POST", `${env("FB_APP_ID")}/subscriptions`, app, { object: "page", callback_url: callbackUrl, verify_token: env("FB_VERIFY_TOKEN"), fields });
+  const b = await call("POST", `${PAGE_ID}/subscribed_apps`, page, { subscribed_fields: fields });
+  const [c, d] = await Promise.all([call("GET", `${env("FB_APP_ID")}/subscriptions`, app), call("GET", `${PAGE_ID}/subscribed_apps`, page)]);
+  return `แอป: ${a} / เพจ: ${b} / ตรวจแอป: ${c} / ตรวจเพจ: ${d}`;
+}

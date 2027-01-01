@@ -2,7 +2,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound, ownerRepliedElsewhere } from "@/lib/chatbot/engine";
 import { planPageEvent, shopEvents, type PageEvent } from "@/lib/chatbot/messenger-events";
-import { checkFacebookSetup, sendMessenger, verifyMessengerSignature } from "@/lib/chatbot/messenger";
+import { checkFacebookSetup, connectPage, sendMessenger, verifyMessengerSignature } from "@/lib/chatbot/messenger";
 
 export const maxDuration = 60;
 
@@ -13,6 +13,13 @@ export async function GET(request: NextRequest) {
   if (token && p.get("hub.mode") === "subscribe" && p.get("hub.verify_token") === token) {
     after(async () => console.log("[messenger] setup", await checkFacebookSetup()));
     return new NextResponse(p.get("hub.challenge") ?? "");
+  }
+  // สั่งผูก webhook จากฝั่งร้าน ที่อยู่ปลายทางตายตัว ไม่รับจากคำขอ และผลดูได้ใน log เท่านั้น
+  if (token && p.get("hub.mode") === "connect" && p.get("hub.verify_token") === token) {
+    const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
+    if (!site.startsWith("https://")) return new NextResponse("no site url", { status: 500 });
+    after(async () => console.log("[messenger] connect", await connectPage(`${site}/api/webhooks/messenger`)));
+    return new NextResponse("started");
   }
   return new NextResponse("Forbidden", { status: 403 });
 }
