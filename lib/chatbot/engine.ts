@@ -46,6 +46,8 @@ export type Inbound = {
   text: string;
   /** ส่งคำตอบให้ลูกค้าคนนี้ (LINE ใช้ reply token ก่อน) */
   reply: (texts: string[], buttons?: QuickButton[]) => Promise<void>;
+  /** ส่งข้อความภาษาพูดของเจ้าของให้ผู้ช่วย CEO */
+  ceo?: (convId: string) => Promise<void>;
   /** แสดงว่ากำลังพิมพ์ ถ้าช่องทางรองรับ */
   typing?: () => Promise<void>;
 };
@@ -84,6 +86,9 @@ export interface Deps {
   /** ลูกค้าที่รอแบบหรือกำลังดูแบบ เรียงรอนานสุดก่อน */
   openDesigns(): Promise<Conversation[]>;
   resetConversation(id: string): Promise<void>;
+  /** เจ้าของกำลังลองคุยเป็นลูกค้าอยู่ไหม */
+  trying(convId: string): Promise<boolean>;
+  setTrying(convId: string, on: boolean): Promise<void>;
   wait(ms: number): Promise<void>;
   now(): Date;
   siteUrl: string;
@@ -154,8 +159,18 @@ export async function handleInbound(m: Inbound, d: Deps): Promise<void> {
   const s = await d.settings();
   const owner = isOwner(s, m);
   if (owner && m.kind === "text" && (await ownerCommand(m, s, d))) return;
-  if (s.mode === "off" || (s.mode === "test" && !owner)) return;
   if (owner && (m.kind === "image" || m.kind === "file") && (await ownerDesign(m, d))) return;
+  // เจ้าของเป็น CEO เสมอ บอทขายคุยด้วยเฉพาะตอนที่พิมพ์ ลองเป็นลูกค้า
+  if (owner && m.ceo) {
+    const own = await d.conversation(m.channel, m.externalId, s);
+    if (!(await d.trying(own.id))) {
+      if (m.kind === "sticker") return;
+      if (m.kind !== "text") return m.reply(["ตอนนี้ไม่มีลูกค้ารอแบบ จึงยังไม่ได้ส่งให้ใคร และผมเปิดดูรูปหรือไฟล์เองไม่ได้ครับ พิมพ์บอกได้เลยว่าจะให้ทำอะไร"]);
+      if ((await d.addMessage(own.id, "owner", "ceo", m.text, m.messageId)) === null) return; // LINE ส่งซ้ำ
+      return m.ceo(own.id);
+    }
+  }
+  if (s.mode === "off" || (s.mode === "test" && !owner)) return;
 
   const conv = await d.conversation(m.channel, m.externalId, s);
   const body = m.kind === "text" ? m.text : m.kind === "image" ? IMAGE_TEXT : `[ลูกค้าส่ง${m.kind === "sticker" ? "สติกเกอร์" : "ไฟล์หรือสื่ออื่น"}]`;
@@ -469,14 +484,15 @@ export async function ownerRepliedElsewhere(channel: Channel, externalId: string
 }
 
 const HELP = [
-  "คำสั่งของเจ้าของร้าน",
+  "พิมพ์ถามหรือสั่งงานเป็นภาษาพูดได้เลย เช่น งานไหนเลยกำหนด หรือ ให้บัญชีสรุปยอดค้าง",
+  "ถ้าอยากพิมพ์คำสั่งตรงๆ ใช้ตามนี้",
   "บอท เปิด / บอท ทดสอบ / บอท ปิด",
   "ส่งรูปแบบมาในแชทนี้ แล้วแตะเลือกลูกค้า หรือพิมพ์ ส่งแบบ 12 = ส่งแบบให้ลูกค้า #12 และขอคำอนุมัติ",
   "รับเงิน 12 = มัดจำของลูกค้า #12 เข้าแล้ว",
   "ตอบ 12 ข้อความ = ตอบเรื่องที่บอทปรึกษา บอทส่งให้ลูกค้า #12 แล้วคุยต่อ",
   "ไม่สั่ง 12 = ลูกค้า #12 ไม่ทำต่อ ยกเลิกงานใน SportShop",
   "หยุด 12 = คุณคุยเอง   ต่อ 12 = อนุญาตเรื่องที่ค้าง ให้บอทคุยต่อ",
-  "เริ่มใหม่ = ล้างแชททดสอบของคุณ",
+  "ลองเป็นลูกค้า = ทดสอบคุยกับบอทขาย   เลิกลอง = กลับมาเป็น CEO",
 ].join("\n");
 
 async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> {
@@ -489,14 +505,20 @@ async function ownerCommand(m: Inbound, s: Settings, d: Deps): Promise<boolean> 
     await d.setMode(mode === "เปิด" ? "on" : mode === "ทดสอบ" ? "test" : "off");
     return say({
       เปิด: "เปิดบอทแล้ว ตอบลูกค้าใหม่ทุกคน คนที่คุยกับคุณใน 14 วันที่ผ่านมาบอทจะไม่แทรก",
-      ทดสอบ: "โหมดทดสอบ บอทตอบเฉพาะคุณ ลองทักเหมือนเป็นลูกค้าได้เลย",
+      ทดสอบ: "โหมดทดสอบ บอทไม่ตอบลูกค้า พิมพ์ ลองเป็นลูกค้า แล้วทักได้เลย",
       ปิด: "ปิดบอทแล้ว",
     }[mode]!);
   }
-  if (text === "เริ่มใหม่") {
+  if (text === "เริ่มใหม่" || text === "ลองเป็นลูกค้า") {
     const c = await d.conversation(m.channel, m.externalId, s);
     await d.resetConversation(c.id);
-    return say("ล้างแชททดสอบแล้ว");
+    await d.setTrying(c.id, true);
+    return say(`เริ่มแชททดสอบใหม่ ตอนนี้บอทขายจะคุยกับคุณเหมือนเป็นลูกค้า\nกลับมาเป็น CEO พิมพ์: เลิกลอง (ถ้าลืม จะกลับเองใน 2 ชั่วโมง)${s.mode === "off" ? "\nแต่บอทขายปิดอยู่ พิมพ์ บอท ทดสอบ ก่อน" : ""}`);
+  }
+  if (text === "เลิกลอง") {
+    const c = await d.conversation(m.channel, m.externalId, s);
+    await d.resetConversation(c.id); // ไม่ให้ออเดอร์ทดสอบค้างปนกับงานจริง
+    return say("กลับมาเป็น CEO แล้วครับ ถามงานหรือสั่งงานทุกฝ่ายได้เลย");
   }
 
   if (text === "ทิ้งรูป") {

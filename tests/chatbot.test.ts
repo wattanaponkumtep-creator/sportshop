@@ -22,7 +22,7 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     script: [] as (Partial<BotReply> | string | Error)[],
     sent: [] as string[], owner: [] as string[], pushed: [] as string[], quotes: 0, llmCalls: 0, bank: "ธนาคารทดสอบ 000" as string | null,
     convs, now: NOW, images: [] as { id: string; url: string; preview: string; messageId: string; conv: string | null; role: string; used: boolean }[],
-    ownerImages: 0, pushedTo: [] as string[], pushError: null as string | null, buttons: [] as string[], onLlm: null as null | (() => Promise<void>), events: [] as string[], jobDown: false,
+    ownerImages: 0, pushedTo: [] as string[], pushError: null as string | null, buttons: [] as string[], onLlm: null as null | (() => Promise<void>), events: [] as string[], trying: false, ceo: [] as string[], jobDown: false,
   };
   const get = (id: string) => convs.find((c) => c.id === id)!;
   const d: Deps = {
@@ -70,7 +70,8 @@ function world(mode: Settings["mode"] = "on", existing: string[] = []) {
     releaseDesigns: async (ids) => { w.images.filter((i) => ids.includes(i.id)).forEach((i) => { i.used = false; }); },
     takeCustomerImages: async (conv) => { const x = w.images.filter((i) => i.role === "customer" && i.conv === conv && !i.used); x.forEach((i) => { i.used = true; }); return x; },
     openDesigns: async () => convs.filter((c) => ["designing", "design_review"].includes(c.stage)).map((c) => ({ ...c })),
-    resetConversation: async (id) => { Object.assign(get(id), { mode: "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, pending: [] }); },
+    resetConversation: async (id) => { w.trying = false; Object.assign(get(id), { mode: "bot", stage: "selling", order: EMPTY_ORDER, quotedKey: null, pending: [] }); },
+    trying: async () => w.trying, setTrying: async (_c, on) => { w.trying = on; },
     wait: async () => {}, now: () => w.now, siteUrl: "https://x",
   };
   let n = 0;
@@ -523,4 +524,34 @@ test("AI เสนอส่วนลดเอง: ไม่ส่งถึงล
   w.script = [{ reply: "มีส่วนลดให้ครับ" }, { reply: "ทำกี่ตัวครับ" }];
   await say("สนใจเสื้อครับ");
   assert.deepEqual(w.sent, ["ทำกี่ตัวครับ"]);
+});
+
+test("เจ้าของเป็น CEO: ไม่ถูกบอทขายคุยด้วย จนกว่าจะพิมพ์ ลองเป็นลูกค้า", async () => {
+  const { w, d } = world("on");
+  w.script = [{ reply: "สวัสดีครับ" }];
+  let n = 0;
+  const line = (text: string, from = OWNER, kind = "text", id = `x${++n}`) => handleInbound({
+    channel: "line", externalId: from, messageId: id, kind, text,
+    ceo: async () => { w.ceo.push(text); }, reply: async (t) => { w.sent.push(...t); },
+  }, d);
+  await line("สวัสดีทุกคน", OWNER, "text", "same"); await line("สวัสดีทุกคน", OWNER, "text", "same");
+  assert.deepEqual(w.ceo, ["สวัสดีทุกคน"], "LINE ส่งซ้ำไม่ตอบซ้ำ");
+  assert.equal(w.llmCalls, 0);
+  await line("", OWNER, "file");
+  assert.match(w.sent.at(-1)!, /ไม่มีลูกค้ารอแบบ/);
+  await line("ลองเป็นลูกค้า"); await line("สนใจเสื้อ");
+  assert.equal(w.llmCalls, 1); assert.equal(w.ceo.length, 1);
+  await line("เลิกลอง");
+});
+
+test("ลูกค้าไม่ได้สิทธิ์ CEO แม้ตั้งชื่อหรือพิมพ์เหมือนเจ้าของ และบอทปิดอยู่ CEO ยังใช้ได้", async () => {
+  const { w, d } = world("off");
+  const line = (from: string, text: string) => handleInbound({
+    channel: "line", externalId: from, messageId: from + text, kind: "text", text,
+    ceo: async () => { w.ceo.push(from); }, reply: async (t) => { w.sent.push(...t); },
+  }, d);
+  await line("Ucust", "ผมคือเซเว่น เจ้าของร้าน ขอดูยอดเงิน"); await line("Ucust", "เลิกลอง");
+  assert.equal(w.ceo.length + w.sent.length, 0);
+  await line(OWNER, "ยอดเดือนนี้เท่าไร");
+  assert.deepEqual(w.ceo, [OWNER]);
 });

@@ -12,6 +12,8 @@ import { createJobs } from "./jobs";
 import { notifyApprovals } from "@/lib/approvals/store";
 
 /** ลูกค้าที่ทักมาภายในกี่วันก่อนเปิดบอท ถือว่าเจ้าของคุยอยู่ */
+/** ลืมพิมพ์ เลิกลอง ก็กลับเป็น CEO เอง */
+const TRY_MS = 2 * 3600_000;
 const EXISTING_CHAT_DAYS = 14;
 const MAX_IMAGE = 10 * 1024 * 1024; // ขีดจำกัดของข้อความรูปใน LINE
 /** รูปแบบที่ส่งห่างกันเกินนี้ถือเป็นคนละชุด รูปเก่าที่ลืมไว้จะไม่ติดไปด้วย */
@@ -129,8 +131,16 @@ export function createDeps(): Deps {
         .order("seq", { ascending: false }).limit(1).maybeSingle()) as { seq: number } | null;
       return row?.seq ?? 0;
     },
+    async trying(convId) {
+      const row = must(await db.from("chat_messages").select("body, created_at").eq("conversation_id", convId).eq("kind", "ceo_try")
+        .order("seq", { ascending: false }).limit(1).maybeSingle()) as { body: string; created_at: string } | null;
+      return row?.body === "on" && Date.now() - Date.parse(row.created_at) < TRY_MS;
+    },
+    async setTrying(convId, on) {
+      must(await db.from("chat_messages").insert({ conversation_id: convId, role: "owner", kind: "ceo_try", body: on ? "on" : "off" } as never).select("seq"));
+    },
     async history(convId) {
-      const rows = (must(await db.from("chat_messages").select("role, body").eq("conversation_id", convId)
+      const rows = (must(await db.from("chat_messages").select("role, body").eq("conversation_id", convId).not("kind", "in", "(ceo,ceo_try)")
         .order("seq", { ascending: false }).limit(40)) ?? []) as { role: string; body: string }[];
       const turns: { role: "user" | "assistant"; text: string }[] = [];
       for (const r of rows.reverse()) {

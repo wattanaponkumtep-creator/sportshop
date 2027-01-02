@@ -5,7 +5,8 @@ import { broadcastLine, getLineReach } from "@/lib/line/broadcast";
 import type { LineMessage } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
-import { createStore, notifyApprovals, ownerIds, writePost } from "@/lib/approvals/store";
+import { handleCeo } from "@/lib/approvals/ceo";
+import { createCeoChat, createStore, notifyApprovals, ownerIds, writePost } from "@/lib/approvals/store";
 import { handleOwner, isOwnerText } from "@/lib/approvals/departments";
 import type { Message } from "@/lib/approvals/core";
 
@@ -98,16 +99,18 @@ async function runChatbot(event: LineEvent) {
     const pushed = await pushLineMessage(userId, messages);
     if (!pushed.ok) throw new Error(pushed.error);
   };
-  // คำสั่งถึงแต่ละฝ่ายและการอนุมัติของเจ้าของร้าน ข้อความอื่นทั้งหมดไปที่บอทขายเหมือนเดิม
+  const ownerIo = {
+    reply: sendOwner, typing: () => showLineLoading(userId), write: writePost, jobChanged: notifyApprovals,
+    reach: getLineReach, broadcast: broadcastLine,
+  };
+  const messageId = event.message.id;
+  // คำสั่งถึงแต่ละฝ่ายและการอนุมัติของเจ้าของร้าน ข้อความอื่นไปที่ handleInbound ซึ่งส่งของเจ้าของต่อให้ผู้ช่วย CEO
   const text = event.message.type === "text" ? event.message.text ?? "" : "";
   if (isOwnerText(text)) {
     let owner = false;
     try {
       owner = (await ownerIds()).includes(userId);
-      if (owner && (await handleOwner(text, event.message.id, createStore(), {
-        reply: sendOwner, typing: () => showLineLoading(userId), write: writePost, jobChanged: notifyApprovals,
-        reach: getLineReach, broadcast: broadcastLine,
-      }))) return;
+      if (owner && (await handleOwner(text, event.message.id, createStore(), ownerIo))) return;
     } catch (e) {
       console.error("[approvals] line", e instanceof Error ? e.message : e);
       if (owner) {
@@ -121,6 +124,7 @@ async function runChatbot(event: LineEvent) {
       channel: "line", externalId: userId, messageId: event.message.id,
       kind: event.message.type, text: event.message.text ?? "",
       typing: () => showLineLoading(userId),
+      ceo: (convId) => handleCeo(text, messageId, createStore(), createCeoChat(convId, userId), ownerIo),
       reply: async (texts, buttons) => {
         const messages: LineMessage[] = texts.slice(0, 5).map((text) => ({ type: "text", text: text.slice(0, 5000) }));
         const last = messages.at(-1);

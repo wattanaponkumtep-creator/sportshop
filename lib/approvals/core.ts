@@ -34,10 +34,13 @@ export type JobRef = { id: string; code: string; label: string | null; status: s
 export type MonthMoney = { income: number; spent: { category: string; amount: number }[] };
 /** งานทุกงานแบบย่อ ใช้สรุปประชุม */
 export type JobBrief = Pick<JobFacts, "code" | "label" | "status" | "quantity" | "dueDate" | "net" | "paid" | "cost" | "factoryPaid">;
-export type SalesSummary = { waitingReply: number; designing: number; slips: number; questions: string[]; designs: string[] };
+export type SalesSummary = { waitingReply: number; designing: number; slips: number; questions: string[]; designs: string[];
+  /** ลูกค้าจริงในแชทล่าสุด ขึ้นต้นด้วย #เลขลูกค้า */
+  chats: string[] };
 
 export type Flex = { type: "flex"; altText: string; contents: Record<string, unknown> };
-export type Message = { type: "text"; text: string } | Flex;
+export type QuickReply = { items: { type: "action"; action: { type: "message"; label: string; text: string } }[] };
+export type Message = { type: "text"; text: string; quickReply?: QuickReply } | Flex;
 
 export interface Store {
   mode(): Promise<Mode>;

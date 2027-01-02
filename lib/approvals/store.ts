@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { pushLineMessage } from "@/lib/line/client";
 import { summarizeJobPayments } from "@/lib/jobs/payment-status";
 import { generateText } from "@/lib/ai/generate";
+import type { CeoChat, CeoTurn } from "./ceo";
 import { announceReady, bangkokDate, meeting, type JobBrief, type JobFacts, type Message, type Mode, type Row, type Store, type Task } from "./core";
 
 function must<T>(res: { data: T; error: { message: string } | null }): T {
@@ -67,6 +68,11 @@ function toFacts(r: FactsRow): JobFacts {
   };
 }
 
+const STAGE: Record<string, string> = {
+  selling: "กำลังคุยขาย", designing: "รอเจ้าของออกแบบ", design_review: "ลูกค้ากำลังดูแบบ",
+  awaiting_deposit: "รอลูกค้าโอนมัดจำ", slip_sent: "ส่งสลิปแล้ว รอเจ้าของเช็กเงิน", deposit_paid: "มัดจำแล้ว",
+};
+
 export function createStore(): Store {
   const db = createServiceClient();
   return {
@@ -92,7 +98,7 @@ export function createStore(): Store {
       return ((rows ?? []) as unknown as BriefRow[]).map(toBrief);
     },
     async sales() {
-      const rows = (must(await db.from("chat_conversations").select("ref, mode, stage, last_alert_at, external_id, pending, design_since, display_name, order_data")) ?? []) as unknown as
+      const rows = (must(await db.from("chat_conversations").select("ref, mode, stage, last_alert_at, external_id, pending, design_since, display_name, order_data").order("updated_at", { ascending: false })) ?? []) as unknown as
         { mode: string; stage: string; last_alert_at: string | null; external_id: string; ref: number; pending: { q: string }[] | null;
           design_since: string | null; display_name: string | null; order_data: { team_name?: string } | null }[];
       const s = must(await db.from("chat_bot_settings").select("owner_line_ids").eq("id", 1).maybeSingle()) as { owner_line_ids: string[] } | null;
@@ -103,6 +109,7 @@ export function createStore(): Store {
           const h = r.design_since ? Math.floor((Date.now() - Date.parse(r.design_since)) / 3600_000) : null;
           return `#${r.ref} ${r.order_data?.team_name || r.display_name || "ลูกค้า"}${h === null ? "" : h < 48 ? ` รอ ${h} ชม.` : ` รอ ${Math.floor(h / 24)} วัน`}`;
         }),
+        chats: real.slice(0, 30).map((r) => `#${r.ref} ${r.order_data?.team_name || r.display_name || "ลูกค้า"} ${STAGE[r.stage] ?? r.stage}${r.mode === "human" ? " (เจ้าของคุยเอง)" : ""}`),
         questions: real.flatMap((r) => (r.pending ?? []).map((p) => `#${r.ref} ${p.q}`)),
         designing: real.filter((r) => r.stage === "designing").length,
         slips: real.filter((r) => r.stage === "slip_sent").length,
@@ -196,9 +203,43 @@ export function createStore(): Store {
 }
 
 export async function writePost(system: string, prompt: string): Promise<string> {
-  const r = await generateText({ system, prompt, maxTokens: 2048, temperature: 0.7, prefer: "anthropic", deadline: Date.now() + 40_000 });
+  const r = await generateText({ system, prompt, maxTokens: 2048, temperature: 0.7, prefer: "anthropic", deadline: Date.now() + 36_000 });
   if (!r.ok) throw new Error(r.error);
   return r.text;
+}
+
+/** แชทของ CEO เก็บใน chat_messages ด้วย kind = ceo แยกจากแชทลองเป็นลูกค้า */
+export function createCeoChat(convId: string, lineUserId: string): CeoChat {
+  const db = createServiceClient();
+  return {
+    async history() {
+      const rows = (must(await db.from("chat_messages").select("role, body").eq("conversation_id", convId).eq("kind", "ceo")
+        .order("seq", { ascending: false }).limit(16)) ?? []) as { role: string; body: string }[];
+      const turns: CeoTurn[] = [];
+      for (const r of rows.reverse()) {
+        const role = r.role === "owner" ? "user" as const : "assistant" as const;
+        const last = turns.at(-1);
+        if (last?.role === role) last.text += `\n${r.body}`;
+        else if (last || role === "user") turns.push({ role, text: r.body });
+      }
+      return turns;
+    },
+    async save(body) {
+      must(await db.from("chat_messages").insert({ conversation_id: convId, role: "bot", kind: "ceo", body } as never).select("seq"));
+    },
+    async notices() {
+      const from = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const rows = (must(await db.from("notifications").select("payload, created_at").eq("payload->>user_id", lineUserId).eq("status", "sent")
+        .gte("created_at", from).order("created_at", { ascending: false }).limit(3)) ?? []) as unknown as { payload: { text?: string }; created_at: string }[];
+      return rows.reverse().map((r) => `[${new Date(r.created_at).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" })}] ${(r.payload.text ?? "").slice(0, 1200)}`);
+    },
+    async ask(system, turns, jsonSchema) {
+      // เผื่อเวลาให้คำสั่งที่ตามมา เช่น ร่างโพสต์ ก่อน Vercel ตัดที่ 60 วินาที
+      const r = await generateText({ system, messages: turns, jsonSchema, maxTokens: 2048, temperature: 0.3, prefer: "anthropic", deadline: Date.now() + 17_000 });
+      if (!r.ok) throw new Error(r.error);
+      return r.text;
+    },
+  };
 }
 
 export async function ownerIds(): Promise<string[]> {

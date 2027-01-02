@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { announceReady, isApprovalText, meeting, ownerCommand, type JobFacts, type Message, type Mode, type Expense, type Reach, type Row, type Store, type Task } from "../lib/approvals/core";
 import { handleOwner, isOwnerText, parseExpense, postWarnings, type Sent } from "../lib/approvals/departments";
+import { handleCeo } from "../lib/approvals/ceo";
 import { broadcastLine, getLineReach } from "../lib/line/broadcast";
 
 const job = (p: Partial<JobFacts> = {}): JobFacts => ({
@@ -28,7 +29,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
     setMode: async (m) => { rows = rows.filter((r) => !r.test); tasks = tasks.filter((t) => !t.test); w.mode = m; },
     jobs: async (st) => w.jobs.filter((j) => st.includes(j.status)),
     briefs: async () => w.jobs.filter((j) => j.status !== "cancelled"),
-    sales: async () => ({ waitingReply: 1, designing: 0, slips: 0, questions: ["#3 ผ้าร้อนไหม"], designs: [] }),
+    sales: async () => ({ waitingReply: 1, designing: 0, slips: 0, questions: ["#3 ผ้าร้อนไหม"], designs: [], chats: ["#3 ทีมเสือ กำลังคุยขาย"] }),
     rows: async (t) => rows.filter((r) => r.test === t).map((r) => ({ ...r })),
     create: async (jobId, gate, test) => { rows.push({ id: `a${++n}`, ref: n, jobId, gate, test, status: "pending", shownKey: null, shownComplete: false, coreKey: null, reason: null }); },
     update: async (id, from, p) => { const r = rows.find((x) => x.id === id); if (!r || r.status !== from) return false; Object.assign(r, p); return true; },
@@ -58,10 +59,27 @@ function world(mode: Mode, jobs: JobFacts[]) {
       write: async (_sys, prompt) => { prompts.push(prompt); if (!draft) throw new Error("ai down"); return draft; },
     });
   };
+  /** พิมพ์ภาษาพูดในฐานะ CEO โดยกำหนดคำตอบของ AI เอง */
+  const ceo = async (t: string, answer: { reply?: string; run?: string; offer?: string[] } | Error) => {
+    w.out = [];
+    let seen = "";
+    const saved: string[] = [];
+    await handleCeo(t, `m${++msg}`, s, {
+      history: async () => [{ role: "user", text: t }], save: async (b) => { saved.push(b); }, notices: async () => ["[09:00] สรุปเช้า"],
+      ask: async (sys) => { seen = sys; if (answer instanceof Error) throw answer; return JSON.stringify({ reply: "ครับ", run: "", offer: [], ...answer }); },
+    }, {
+      reply: async (m) => { replies.push(m.length); w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {},
+      reach: async () => line_.reach, broadcast: async (t2, key) => { line_.sent.push(`${key}:${t2}`); return line_.result; },
+      write: async () => draft,
+    });
+    const last = w.out.at(-1);
+    return { seen, saved, buttons: last?.type === "text" ? last.quickReply?.items.map((i) => i.action.text) ?? [] : [] };
+  };
+  const replies: number[] = [];
   const announce = () => announceReady(s, "j1", async (m) => { w.pushed.push(...m); return true; });
   const txt = () => w.out.map((m) => (m.type === "text" ? m.text : JSON.stringify(m.contents))).join("\n---\n");
   const button = (label = "อนุมัติ") => txt().match(new RegExp(`"label":"${label.replace(/[()]/g, "\\$&")}","type":"message","text":"([^"]+)"`))?.[1] ?? assert.fail(`ไม่มีปุ่ม ${label}`);
-  return { w, s, line, oa: line_, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
+  return { w, s, line, ceo, replies, oa: line_, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
 }
 
 test("จับเฉพาะคำสั่งที่มีเลข ไม่แย่งข้อความของบอทขาย", () => {
@@ -308,4 +326,48 @@ test("migration 0045 รันซ้ำได้ เริ่มที่ปิ�
   assert.deepEqual((await db.query("select mode, approvals_mode from public.chat_bot_settings")).rows, [{ mode: "on", approvals_mode: "off" }]);
   await db.exec("insert into public.jobs default values; insert into public.job_approvals (job_id, gate) select id, 'factory' from public.jobs");
   await assert.rejects(db.exec("insert into public.job_approvals (job_id, gate) select id, 'factory' from public.jobs"));
+});
+
+test("CEO ถามงาน: AI เห็นข้อมูลร้านและข้อความล่าสุดของระบบ ไม่เห็นที่อยู่ลูกค้า", async () => {
+  const { ceo, txt } = world("on", [job({ dueDate: "2027-01-10", address: "บ้านเลขที่ 99" })]);
+  const r = await ceo("PSS-300 ถึงไหนแล้ว", { reply: "**รอส่งโรงงาน** ครับ" });
+  assert.match(r.seen, /PSS-300[^\n]*ทีมทดสอบ[^\n]*เลยกำหนดแล้ว[^\n]*jobs\/j1/);
+  assert.match(r.seen, /- 5: ส่งผลิต PSS-300[\s\S]*#3 ทีมเสือ[\s\S]*สรุปเช้า/);
+  assert.doesNotMatch(r.seen, /บ้านเลขที่ 99/);
+  assert.equal(txt(), "รอส่งโรงงาน ครับ");
+  assert.ok(r.buttons.includes("ประชุมทีม"));
+});
+
+test("CEO สั่งเรื่องที่มีผลจริง: ไม่ทำเอง ได้ปุ่มเฉพาะคำสั่งและเลขที่มีจริง", async () => {
+  const { w, ceo, txt, line } = world("on", [job()]);
+  const r = await ceo("อนุมัติ PSS-300 แล้วบอกทีมเสือว่าผ้าไม่ร้อน", {
+    run: "อนุมัติ 5", offer: ["อนุมัติ 5", "ตอบ 3 ผ้าไม่ร้อนครับ", "อนุมัติ 99", "ตอบ 44 สวัสดี", "รับเงิน 5", "ตอบ 3", "ยกเลิก 5", "ลบทุกงาน"],
+  });
+  assert.deepEqual(r.buttons, ["อนุมัติ 5", "ตอบ 3 ผ้าไม่ร้อนครับ"]);
+  assert.match(txt(), /ยังไม่ได้ทำ/);
+  assert.equal(w.rows[0].status, "pending");
+  assert.equal(w.timeline.length, 0);
+  await line("ประชุมทีม"); await line(r.buttons[0]);
+  assert.equal(w.rows[0].status, "approved");
+});
+
+test("CEO สั่งฝ่าย: ดูรายงานและร่างงานได้ทันที ตอบครั้งเดียว และไม่ส่งถึงลูกค้า", async () => {
+  const { ceo, txt, oa, replies, expenses, w, s } = world("on", [job()]);
+  await ceo("ให้บัญชีสรุปหน่อย", { reply: "ได้ครับ", run: "ฝ่ายบัญชี" });
+  assert.match(txt(), /^ได้ครับ[\s\S]*ฝ่ายบัญชี[\s\S]*เงินเข้า 5,000/);
+  await ceo("บอกลูกค้าเก่าว่าเปิดรับกีฬาสี", { run: "ส่งข่าว เปิดรับงานกีฬาสี" });
+  await ceo("จดค่าส่ง 120", { run: "จ่าย ค่าส่ง 120" });
+  assert.equal((await s.tasks(false)).length, 2);
+  assert.equal(oa.sent.length + expenses.size, 0);
+  assert.equal(replies.length, 3);
+  w.mode = "off";
+  await ceo("จดค่าส่ง 50", { run: "จ่าย ค่าส่ง 50" });
+  assert.match(txt(), /ระบบอนุมัติปิดอยู่/);
+});
+
+test("CEO: AI ล่มหรือตอบผิดรูปแบบ บอกว่ายังไม่ได้ทำ และยังมีปุ่มดูแต่ละฝ่าย", async () => {
+  const { ceo, txt } = world("test", [job()]);
+  const r = await ceo("งานไหนด่วน", new Error("ai down"));
+  assert.match(txt(), /ยังไม่ได้ทำอะไร/);
+  assert.ok(r.buttons.includes("ฝ่ายบัญชี"));
 });
