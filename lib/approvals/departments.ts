@@ -1,10 +1,11 @@
 // เรียกทุกฝ่ายจาก LINE ของเจ้าของ: ดูงานแต่ละฝ่าย จดรายจ่าย และให้ฝ่ายการตลาดร่างโพสต์
 // รายจ่ายและโพสต์รอเจ้าของกดก่อนเสมอ
 import { COLLAR_GROUPS, FABRICS, LOGO_3D, LONG_SLEEVE, MIN_QTY, PANTS, SHOP_PHONE, SOCKS, WOVEN_COLLAR, WOVEN_CUFF } from "@/lib/chatbot/catalog";
-import { EXPENSE_CATEGORY_LABEL } from "@/lib/constants";
+import { CUSTOMER_NOTICE_STATUSES, EXPENSE_CATEGORY_LABEL, JOB_STATUS_LABEL, JOB_STATUS_ORDER } from "@/lib/constants";
+import type { JobStatus } from "@/lib/types/database";
 import {
-  baht, bangkokDate, cards, isApprovalText, jobName, markShown, names, newsKey, ownerCommand, remaining, sync, text,
-  type Expense, type Gate, type Message, type Reach, type Store,
+  baht, bangkokDate, cards, checksFor, factoryText, gateOf, hash, isApprovalText, jobName, markShown, names, newsKey, ownerCommand, remaining, sync, text,
+  type Expense, type Gate, type JobRef, type Message, type Reach, type Store,
 } from "./core";
 
 type Dept = "sales" | "factory" | "shipping" | "accounting" | "marketing";
@@ -19,8 +20,24 @@ const DEPT: Record<string, Dept> = {
   จัดส่ง: "shipping", บัญชี: "accounting", การตลาด: "marketing",
 };
 
+const STATUS: Record<string, JobStatus> = {
+  ...(Object.fromEntries(Object.entries(JOB_STATUS_LABEL).filter(([k]) => k !== "cancelled").map(([k, v]) => [v.toLowerCase(), k])) as Record<string, JobStatus>),
+  กำลังผลิต: "producing", ตรวจของ: "qc", จัดส่งแล้ว: "shipped",
+};
+const JOB_CODE = "(?:PSS-?\\s?\\d+(?:\\s*เพิ่ม)?|SP\\d{6})";
+const STATUS_RE = new RegExp(`^(?:เปลี่ยน)?สถานะ\\s+((?:${JOB_CODE}[\\s,]+)+)(?:เป็น\\s*)?(${Object.keys(STATUS).sort((a, b) => b.length - a.length).join("|")})(?:-([0-9a-f]{6}))?$`, "i");
+const FACTORY_RE = new RegExp(`^ข้อความโรงงาน\\s+(${JOB_CODE})(?:\\s+([\\s\\S]+))?$`, "i");
+const normalCode = (c: string) => c.trim().toUpperCase().replace(/^PSS-?\s?/, "PSS-").replace(/\s*เพิ่ม$/, " เพิ่ม");
+
 function parse(raw: string) {
   const t = raw.trim();
+  const status = t.match(STATUS_RE);
+  if (status) {
+    const codes = [...new Set((status[1].match(new RegExp(JOB_CODE, "gi")) ?? []).map(normalCode))].slice(0, 10);
+    return { kind: "status" as const, codes, to: STATUS[status[2].toLowerCase()], key: status[3] };
+  }
+  const factory = t.match(FACTORY_RE);
+  if (factory) return { kind: "factoryText" as const, code: normalCode(factory[1]), rest: factory[2]?.trim().slice(0, 1000) };
   const post = t.match(/^(?:คิดโพสต์|ฝ่ายการตลาด)\s+([\s\S]+)$/);
   if (post) return { kind: "post" as const, topic: post[1].trim().slice(0, 1000) };
   const news = t.match(/^ส่งข่าว(?:\s+([\s\S]+))?$/);
@@ -60,7 +77,7 @@ export function parseExpense(body: string, now: Date): { jobCode: string | null;
   const note = rest.replace(numbers[0], " ").replace(/บาท|฿/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!note) return { error: `บอกด้วยว่าเป็นค่าอะไร เช่น จ่าย ค่าส่ง ${numbers[0]}` };
   return {
-    jobCode: job ? job[0].toUpperCase().replace(/^PSS-?\s?/, "PSS-").replace(/\s*เพิ่ม$/, " เพิ่ม") : null,
+    jobCode: job ? normalCode(job[0]) : null,
     expense: {
       category: CATEGORY.find(([re]) => re.test(note))?.[1] ?? "other", amount, note,
       paidAt: new Date(now.getTime() - (yesterday ? 86_400_000 : 0)).toISOString(),
@@ -80,6 +97,13 @@ const POST_RULES = [
   `สั่งขั้นต่ำ ${MIN_QTY} ตัว ใส่ชื่อและเบอร์ฟรี ออกแบบฟรี โทร ${SHOP_PHONE}`,
   `ราคาต่อตัว: ${PRICES.map((p) => `${p.names.join(" ")} ${p.price} บาท`).join(" / ")}`,
 ].join("\n");
+
+// เจ้าของขอคลิปได้ด้วยคำสั่งเดียวกัน แต่ต้องได้บทถ่าย ไม่ใช่แคปชัน
+const CLIP_RULES = POST_RULES.split("\n").map((l, i) => i !== 1 ? l : [
+  "โจทย์นี้เป็นคลิปสั้นแนวตั้ง 15-20 วินาที เขียนแผนถ่ายที่เจ้าของถ่ายเองด้วยมือถือคนเดียวได้",
+  "รูปแบบ: บรรทัดแรกคือประโยคเปิดที่ดึงให้หยุดดูใน 2 วินาที แล้วแบ่ง 3-4 ช็อต แต่ละช็อตบอกวินาที ภาพที่ถ่าย และข้อความบนจอ จบด้วยแคปชัน 2 บรรทัดและแฮชแท็กไม่เกิน 4 อัน",
+].join("\n")).join("\n");
+const postRules = (topic: string) => (/คลิป|วิดีโอ|วีดีโอ|reels?|tiktok/i.test(topic) ? CLIP_RULES : POST_RULES);
 
 const NEWS_RULES = [
   "คุณคือฝ่ายการตลาดของร้าน PUA SPORT สัตหีบ รับทำเสื้อกีฬาพิมพ์ลาย เขียนข้อความ LINE ภาษาไทยถึงลูกค้าที่เป็นเพื่อนกับร้าน ตามเรื่องที่เจ้าของร้านบอก",
@@ -174,15 +198,86 @@ async function report(dept: Dept, s: Store, test: boolean): Promise<{ messages: 
   };
 }
 
+const severalJobs = (code: string, found: JobRef[]) => `มีหลายงานชื่อ ${code} พิมพ์ใหม่โดยใช้เลข SP: ${found.slice(0, 5).map(jobName).join(", ")}`;
+const statusName = (st: string) => JOB_STATUS_LABEL[st as JobStatus] ?? st;
+
+/** แสดงการ์ดยืนยันก่อน เปลี่ยนจริงเมื่อกดจากการ์ดที่ตรงกับสถานะล่าสุดเท่านั้น */
+async function changeStatus(
+  p: { codes: string[]; to: JobStatus; key?: string }, s: Store,
+  io: { reply: (m: Message[]) => Promise<void>; statusChanged: (jobId: string, to: string) => Promise<void> },
+): Promise<true> {
+  const problems: string[] = [];
+  const bubbles: Record<string, unknown>[] = [];
+  for (const code of p.codes) {
+    const found = await s.findJobs(code);
+    if (found.length !== 1) { problems.push(found.length ? severalJobs(code, found) : `ไม่พบงาน ${code}`); continue; }
+    const job = found[0];
+    if (job.status === p.to) { problems.push(`${jobName(job)} เป็น ${statusName(p.to)} อยู่แล้ว`); continue; }
+    const info = await s.statusInfo(job.id);
+    if (p.to === "producing" && !info.sampleApproved) {
+      problems.push(`${jobName(job)} ยังเปลี่ยนเป็น ผลิต ไม่ได้ ต้องกดอนุมัติตัวอย่างในแท็บโรงงานก่อน เปิดจากมือถือได้${s.siteUrl ? `\n${s.siteUrl}/jobs/${job.id}` : ""}`);
+      continue;
+    }
+    const key = hash([job.id, job.status, p.to]);
+    const notice = CUSTOMER_NOTICE_STATUSES.includes(p.to) && info.customerLine;
+    if (p.key === key && p.codes.length === 1) {
+      if (!(await s.setStatus(job.id, job.status, p.to))) { problems.push(`${jobName(job)} เพิ่งเปลี่ยนสถานะ ไม่ได้เปลี่ยนซ้ำ`); continue; }
+      await io.reply([text(`เปลี่ยน ${jobName(job)} จาก ${statusName(job.status)} เป็น ${statusName(p.to)} แล้ว${p.to === "shipped" && s.siteUrl ? `\nใส่เลขพัสดุได้ที่ ${s.siteUrl}/jobs/${job.id}` : ""}`)]);
+      await io.statusChanged(job.id, p.to);
+      return true;
+    }
+    const facts = (await s.jobs([job.status])).find((j) => j.id === job.id);
+    const gate = facts && gateOf(facts, false);
+    const forward = JOB_STATUS_ORDER.indexOf(p.to) > JOB_STATUS_ORDER.indexOf(job.status as JobStatus);
+    const gaps = gate && forward ? checksFor(gate, facts).filter((c) => c.level === "missing").map((c) => c.text) : [];
+    const line = (t: string, extra = {}) => ({ type: "text", text: t, wrap: true, size: "sm", ...extra });
+    bubbles.push({
+      type: "bubble",
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        line("ยืนยันเปลี่ยนสถานะงาน", { size: "xs", color: "#888888" }),
+        line(jobName(job), { weight: "bold" }),
+        line(`${statusName(job.status)} → ${statusName(p.to)}`, { weight: "bold", size: "lg" }),
+        ...gaps.map((g) => line(`❌ ${g}`)),
+        line(notice ? "ลูกค้าจะได้ข้อความแจ้งใน LINE ทันที" : "ไม่มีข้อความส่งถึงลูกค้า", { color: "#666666" }),
+        line("กดแล้วเปลี่ยนใน SportShop จริง", { size: "xs", color: "#888888" }),
+      ] },
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", height: "sm", style: "primary", action: { label: gaps.length ? "เปลี่ยนเลย (ยังขาด)" : "ยืนยัน", type: "message", text: `สถานะ ${job.code} ${statusName(p.to)}-${key}` } },
+      ] },
+    });
+  }
+  const out: Message[] = [];
+  if (p.key && bubbles.length) problems.unshift("สถานะงานเปลี่ยนไปจากที่เห็นบนการ์ดเดิม ตรวจแล้วกดอีกครั้ง");
+  if (problems.length) out.push(text(problems.join("\n")));
+  if (bubbles.length) out.push({ type: "flex", altText: `ยืนยันเปลี่ยนสถานะ ${bubbles.length} งาน`, contents: bubbles.length === 1 ? bubbles[0] : { type: "carousel", contents: bubbles } });
+  await io.reply(out);
+  return true;
+}
+
 /** รับข้อความจากเจ้าของ คืน false ถ้าไม่ใช่คำสั่งของระบบนี้ ให้บอทขายทำงานต่อ */
 export async function handleOwner(
   raw: string, sourceId: string, s: Store,
   io: { reply: (m: Message[]) => Promise<void>; typing: () => Promise<unknown>; write: Writer; jobChanged: (jobId: string) => Promise<void>;
-    reach: () => Promise<Reach | null>; broadcast: (text: string, key: string) => Promise<Sent> },
+    reach: () => Promise<Reach | null>; broadcast: (text: string, key: string) => Promise<Sent>; statusChanged: (jobId: string, to: string) => Promise<void> },
 ): Promise<boolean> {
   const p = parse(raw);
   const say = async (...ms: string[]) => { await io.reply(ms.map(text)); return true; };
   if (!p) return ownerCommand(raw, s, io.reply);
+  // งานจริงในระบบ ไม่เกี่ยวกับโหมดของระบบอนุมัติ
+  if (p.kind === "status") return changeStatus(p, s, io);
+  if (p.kind === "factoryText") {
+    const found = await s.findJobs(p.code);
+    if (found.length !== 1) return say(found.length ? severalJobs(p.code, found) : `ไม่พบงาน ${p.code}`);
+    const job = (await s.jobs([found[0].status])).find((j) => j.id === found[0].id);
+    if (!job) return say(`ไม่พบงาน ${p.code}`);
+    const hint = "กดค้างที่ข้อความถัดไป แล้วกด ส่งต่อ เลือกแชทของโรงงาน ระบบไม่ได้ส่งให้เอง";
+    if (p.rest) {
+      const link = job.portalToken && s.siteUrl ? `\nใบงาน: ${s.siteUrl}/factory/${job.portalToken}` : "";
+      return say(hint, `งาน ${jobName(job)}\n${p.rest}${link}`);
+    }
+    const gaps = checksFor("factory", job).filter((c) => c.level === "missing").map((c) => c.text);
+    return say([hint, gaps.length ? `ตรวจก่อนส่ง ยังขาด: ${gaps.join(", ")}` : null, job.portalToken ? null : "งานนี้ยังไม่มีลิงก์ใบงาน เพราะยังไม่ได้เลือกโรงงานในหน้างาน"].filter(Boolean).join("\n"), factoryText(job, s.siteUrl));
+  }
   const mode = await s.mode();
   if (mode === "off") {
     if (p.kind === "dept" || p.kind === "post" || p.kind === "news") return say("ระบบอนุมัติปิดอยู่ พิมพ์ ระบบอนุมัติ ทดสอบ เพื่อลองก่อน");
@@ -211,7 +306,7 @@ export async function handleOwner(
 
   if (p.kind === "post") {
     let d;
-    try { d = await draft(`โจทย์: ${p.topic}`); } catch (e) { return failed(e); }
+    try { d = await draft(`โจทย์: ${p.topic}`, postRules(p.topic)); } catch (e) { return failed(e); }
     const t = await s.addTask({ kind: "post", payload: { topic: p.topic, ...d } }, test, sourceId);
     if (t) await io.reply([text(d.text), cards([], test, s.siteUrl, [t])]);
     return true;
@@ -234,7 +329,7 @@ export async function handleOwner(
     if (jobCode) {
       const found = await s.findJobs(jobCode);
       if (!found.length) return say(`ไม่พบงาน ${jobCode} ยังไม่ได้จด ตรวจเลขงานแล้วพิมพ์ใหม่`);
-      if (found.length > 1) return say(`มีหลายงานชื่อ ${jobCode} พิมพ์ใหม่โดยใช้เลข SP: ${found.slice(0, 5).map(jobName).join(", ")}`);
+      if (found.length > 1) return say(severalJobs(jobCode, found));
       job = found[0];
     }
     if (expense.category === "factory") {
@@ -297,7 +392,7 @@ export async function handleOwner(
     if (p.action === "แก้") {
       if (!p.rest) return say(`บอกด้วยว่าให้แก้อะไร เช่น แก้ ${t.ref} ขอสั้นลง`);
       let d;
-      try { d = await draft(`โจทย์: ${t.payload.topic}\n\nร่างเดิม:\n${t.payload.text}\n\nเจ้าของสั่งแก้: ${p.rest.slice(0, 500)}`); } catch (e) { return failed(e); }
+      try { d = await draft(`โจทย์: ${t.payload.topic}\n\nร่างเดิม:\n${t.payload.text}\n\nเจ้าของสั่งแก้: ${p.rest.slice(0, 500)}`, postRules(`${t.payload.topic} ${p.rest}`)); } catch (e) { return failed(e); }
       const payload = { topic: t.payload.topic, ...d };
       if (!(await s.saveTask(t.id, { payload }))) return say(`งานอนุมัติ ${t.ref} เพิ่งเปลี่ยนสถานะ ไม่ได้แก้`);
       await io.reply([text(d.text), cards([], test, s.siteUrl, [{ ...t, payload }])]);

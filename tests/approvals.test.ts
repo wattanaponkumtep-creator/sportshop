@@ -21,6 +21,9 @@ function world(mode: Mode, jobs: JobFacts[]) {
   let tasks: (Task & { test: boolean; src: string })[] = [];
   const expenses = new Map<string, Expense>();
   const prompts: string[] = [];
+  const info = { sampleApproved: true, customerLine: false };
+  const changed: string[] = [];
+  const systems: string[] = [];
   let draft = "เสื้อทีมสวยๆ ทักแชทได้เลย";
   const line_ = { reach: { audience: 72, left: 300 } as Reach | null, result: "sent" as Sent, sent: [] as string[] };
   const w = { mode, jobs, timeline: [] as string[], out: [] as Message[], pushed: [] as Message[], get rows() { return rows; } };
@@ -46,6 +49,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
     recordExpense: async (id, e) => { expenses.set(id, e); return "ok"; },
     findJobs: async (c) => w.jobs.filter((j) => (c.startsWith("SP") ? j.code : j.label) === c),
     monthMoney: async () => ({ income: 5000, spent: [{ category: "shipping", amount: 120 }] }),
+    statusInfo: async () => info, setStatus: async (id, from, to) => { const j = w.jobs.find((x) => x.id === id); if (!j || j.status !== from) return false; j.status = to; return true; },
     now: () => new Date("2027-01-15T02:00:00Z"), siteUrl: "https://x",
   };
   const say = async (t: string) => { w.out = []; return ownerCommand(t, s, async (m) => { w.out.push(...m); }); };
@@ -54,9 +58,9 @@ function world(mode: Mode, jobs: JobFacts[]) {
   const line = async (t: string, id = `m${++msg}`) => {
     w.out = [];
     return handleOwner(t, id, s, {
-      reply: async (m) => { w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {},
+      reply: async (m) => { w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {}, statusChanged: async (id, to) => { changed.push(`${id}:${to}`); },
       reach: async () => line_.reach, broadcast: async (t2, key) => { line_.sent.push(`${key}:${t2}`); return line_.result; },
-      write: async (_sys, prompt) => { prompts.push(prompt); if (!draft) throw new Error("ai down"); return draft; },
+      write: async (sys, prompt) => { prompts.push(prompt); systems.push(sys); if (!draft) throw new Error("ai down"); return draft; },
     });
   };
   /** พิมพ์ภาษาพูดในฐานะ CEO โดยกำหนดคำตอบของ AI เอง */
@@ -68,7 +72,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
       history: async () => [{ role: "user", text: t }], save: async (b) => { saved.push(b); }, notices: async () => ["[09:00] สรุปเช้า"],
       ask: async (sys) => { seen = sys; if (answer instanceof Error) throw answer; return JSON.stringify({ reply: "ครับ", run: "", offer: [], ...answer }); },
     }, {
-      reply: async (m) => { replies.push(m.length); w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {},
+      reply: async (m) => { replies.push(m.length); w.out.push(...m); }, typing: async () => {}, jobChanged: async () => {}, statusChanged: async (id, to) => { changed.push(`${id}:${to}`); },
       reach: async () => line_.reach, broadcast: async (t2, key) => { line_.sent.push(`${key}:${t2}`); return line_.result; },
       write: async () => draft,
     });
@@ -79,7 +83,7 @@ function world(mode: Mode, jobs: JobFacts[]) {
   const announce = () => announceReady(s, "j1", async (m) => { w.pushed.push(...m); return true; });
   const txt = () => w.out.map((m) => (m.type === "text" ? m.text : JSON.stringify(m.contents))).join("\n---\n");
   const button = (label = "อนุมัติ") => txt().match(new RegExp(`"label":"${label.replace(/[()]/g, "\\$&")}","type":"message","text":"([^"]+)"`))?.[1] ?? assert.fail(`ไม่มีปุ่ม ${label}`);
-  return { w, s, line, ceo, replies, oa: line_, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
+  return { w, s, info, changed, systems, line, ceo, replies, oa: line_, expenses, prompts, setDraft: (d: string) => { draft = d; }, say, announce, txt, button };
 }
 
 test("จับเฉพาะคำสั่งที่มีเลข ไม่แย่งข้อความของบอทขาย", () => {
@@ -370,4 +374,61 @@ test("CEO: AI ล่มหรือตอบผิดรูปแบบ บอ�
   const r = await ceo("งานไหนด่วน", new Error("ai down"));
   assert.match(txt(), /ยังไม่ได้ทำอะไร/);
   assert.ok(r.buttons.includes("ฝ่ายบัญชี"));
+});
+
+test("เปลี่ยนสถานะจาก LINE: เห็นการ์ดก่อน กดแล้วเปลี่ยนครั้งเดียว และปุ่มเก่าใช้ไม่ได้", async () => {
+  const { w, line, txt, button, info, changed } = world("test", [job({ status: "ready_to_ship", paid: 1350 })]);
+  info.customerLine = true;
+  await line("สถานะ PSS-300 ส่งแล้ว");
+  assert.match(txt(), /พร้อมส่ง → ส่งแล้ว[\s\S]*ลูกค้าค้าง 1,350[\s\S]*ลูกค้าจะได้ข้อความ/);
+  assert.equal(w.jobs[0].status, "ready_to_ship");
+  const b = button("เปลี่ยนเลย (ยังขาด)");
+  await line(b);
+  assert.equal(w.jobs[0].status, "shipped");
+  await line(b); // กดซ้ำ
+  assert.deepEqual(changed, ["j1:shipped"]);
+  assert.match(txt(), /อยู่แล้ว/);
+  w.jobs[0].status = "qc";
+  await line(b);
+  assert.equal(w.jobs[0].status, "qc", "การ์ดเก่าหลังสถานะเปลี่ยน ต้องยืนยันใหม่");
+  assert.match(txt(), /เปลี่ยนไปจากที่เห็น/);
+});
+
+test("เปลี่ยนสถานะ: ล็อกตัวอย่างเหมือนในเว็บ หลายงานพร้อมกัน และไม่แย่งประโยคทั่วไป", async () => {
+  const { w, line, txt, info } = world("off", [job(), job({ id: "j2", code: "SP700002", label: "PSS-301" })]);
+  await line("เปลี่ยนสถานะ SP700001, SP700002 เป็น QC");
+  assert.equal((txt().match(/"ยืนยัน"/g) ?? []).length, 2);
+  info.sampleApproved = false;
+  await line("สถานะ PSS-300 ผลิต");
+  assert.match(txt(), /อนุมัติตัวอย่าง/);
+  await line("สถานะ PSS-999 ผลิต"); assert.match(txt(), /ไม่พบงาน PSS-999/);
+  assert.ok(w.jobs.every((j) => j.status === "sent_to_factory"));
+  for (const t of ["สถานะ PSS-300", "สถานะงานเป็นไงบ้าง", "สถานะ PSS-300 ยกเลิก"]) assert.ok(!isOwnerText(t), t);
+});
+
+test("ข้อความโรงงาน: ให้ส่งต่อเอง ไม่มีราคา และถามเรื่องอื่นได้", async () => {
+  const { line, txt } = world("off", [job()]);
+  await line("ข้อความโรงงาน PSS-300");
+  assert.match(txt(), /ส่งต่อ[\s\S]*สั่งผลิต PSS-300[\s\S]*factory\/tok/);
+  await line("ข้อความโรงงาน pss300 เสร็จวันไหนครับ");
+  assert.match(txt(), /งาน PSS-300[^\n]*\nเสร็จวันไหนครับ/);
+  assert.doesNotMatch(txt(), /บาท|ทีมทดสอบ/);
+});
+
+test("CEO พูดให้เปลี่ยนสถานะ: ได้การ์ด แต่ AI กดยืนยันแทนไม่ได้", async () => {
+  const { w, ceo, line, txt, button, changed } = world("on", [job()]);
+  await ceo("300 เข้าผลิตแล้ว", { run: "สถานะ SP700001 ผลิต" });
+  assert.match(txt(), /ส่งโรงงาน → ผลิต/);
+  await ceo("เอาเลย", { run: button("ยืนยัน"), offer: [button("ยืนยัน")] }).catch(() => {});
+  assert.equal(w.jobs[0].status, "sent_to_factory"); assert.equal(changed.length, 0);
+  await line("สถานะ SP700001 ผลิต"); await line(button("ยืนยัน"));
+  assert.equal(w.jobs[0].status, "producing");
+});
+
+test("ขอคลิปได้บทถ่าย ขอโพสต์ได้แคปชัน และกฎราคาเหมือนกัน", async () => {
+  const { line, systems } = world("on", []);
+  await line("คิดโพสต์ เสื้อทีม"); await line("คิดโพสต์ คลิปสั้น เสื้อทีม"); await line("แก้ 6 ขอสั้นลง");
+  assert.doesNotMatch(systems[0], /ช็อต/);
+  assert.match(systems[1], /ช็อต/); assert.match(systems[2], /ช็อต/);
+  for (const x of systems) assert.match(x, /ห้ามแต่งรีวิว[\s\S]*ราคาต่อตัว/);
 });

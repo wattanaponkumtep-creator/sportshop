@@ -6,7 +6,7 @@ import type { LineMessage } from "@/lib/line/client";
 import { createDeps } from "@/lib/chatbot/deps";
 import { handleInbound } from "@/lib/chatbot/engine";
 import { handleCeo } from "@/lib/approvals/ceo";
-import { createCeoChat, createStore, notifyApprovals, ownerIds, writePost } from "@/lib/approvals/store";
+import { createCeoChat, createStore, notifyApprovals, ownerIds, statusChanged, writePost } from "@/lib/approvals/store";
 import { handleOwner, isOwnerText } from "@/lib/approvals/departments";
 import type { Message } from "@/lib/approvals/core";
 
@@ -101,7 +101,7 @@ async function runChatbot(event: LineEvent) {
   };
   const ownerIo = {
     reply: sendOwner, typing: () => showLineLoading(userId), write: writePost, jobChanged: notifyApprovals,
-    reach: getLineReach, broadcast: broadcastLine,
+    reach: getLineReach, broadcast: broadcastLine, statusChanged,
   };
   const messageId = event.message.id;
   // คำสั่งถึงแต่ละฝ่ายและการอนุมัติของเจ้าของร้าน ข้อความอื่นไปที่ handleInbound ซึ่งส่งของเจ้าของต่อให้ผู้ช่วย CEO

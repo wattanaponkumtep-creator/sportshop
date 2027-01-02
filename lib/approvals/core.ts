@@ -67,6 +67,10 @@ export interface Store {
   recordExpense(id: string, e: Expense): Promise<"ok" | "already_paid">;
   findJobs(code: string): Promise<JobRef[]>;
   monthMoney(): Promise<MonthMoney>;
+  /** ตัวอย่างอนุมัติแล้วหรือยัง และลูกค้าผูก LINE ไว้ไหม */
+  statusInfo(jobId: string): Promise<{ sampleApproved: boolean; customerLine: boolean }>;
+  /** เปลี่ยนสถานะงานจริงเมื่อสถานะยังเป็น from คืน false ถ้าเปลี่ยนไปแล้ว */
+  setStatus(jobId: string, from: string, to: string): Promise<boolean>;
   now(): Date;
   siteUrl: string;
 }
@@ -77,14 +81,14 @@ const MAX_CARDS = 10;
 
 export const baht = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 export const text = (t: string): Message => ({ type: "text", text: t.slice(0, 4900) });
-const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 6);
+export const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 6);
 export const jobName = (j: { code: string; label: string | null }) => (j.label ? `${j.label} (${j.code})` : `${j.code} (ยังไม่ใส่ชื่อ)`);
 export const remaining = (j: { net: number; paid: number }) => Math.max(0, j.net - j.paid);
 const isPickup = (j: JobFacts) => /รับเอง/.test(j.deliveryMethod ?? "");
 export const bangkokDate = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
 const thaiDate = (iso: string) => new Date(`${iso}T12:00:00+07:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" });
 
-function gateOf(j: JobFacts, test: boolean): Gate | null {
+export function gateOf(j: JobFacts, test: boolean): Gate | null {
   if (j.status === "sent_to_factory") return "factory";
   if (j.status === "ready_to_ship") return "shipping";
   if (j.status === "shipped") return "accounting";
@@ -384,6 +388,8 @@ const HELP = [
   "อนุมัติ 5 = อนุมัติงานเลข 5",
   "แก้ 5 เหตุผล = ส่งงานเลข 5 กลับไปแก้",
   "ทวง 5 = ข้อความเก็บเงินของงานเลข 5",
+  "สถานะ PSS-227 ส่งแล้ว = เปลี่ยนสถานะงาน คุณกดยืนยันก่อน",
+  "ข้อความโรงงาน PSS-227 = ข้อความพร้อมส่งต่อให้โรงงาน",
   "ระบบอนุมัติ เปิด / ทดสอบ / ปิด",
 ].join("\n");
 const MODE_NAME: Record<Mode, string> = { off: "ปิด", test: "ทดสอบ", on: "เปิด" };
@@ -464,8 +470,8 @@ export async function ownerCommand(raw: string, s: Store, reply: (m: Message[]) 
   if (!test) await s.timeline(job.id, `CEO อนุมัติ (${GATE_NAME[row.gate]})${gaps.length ? ` ทั้งที่ยังขาด: ${gaps.join(", ")}` : ""}`);
   const head = `${tag}อนุมัติ ${jobName(job)} แล้ว${gaps.length ? `\nยังขาด: ${gaps.join(", ")}` : ""}`;
   const note = test ? "\nเป็นการทดลอง ยังไม่ต้องส่งข้อความนี้จริง" : "";
-  if (row.gate === "accounting") return say(`${head}\nปิดงานได้เลย เปลี่ยนสถานะเป็น ปิดงาน ในหน้างาน${s.siteUrl ? `\n${s.siteUrl}/jobs/${job.id}` : ""}`);
+  if (row.gate === "accounting") return say(`${head}\nปิดงานได้เลย พิมพ์: สถานะ ${job.code} ปิดงาน${s.siteUrl ? `\n${s.siteUrl}/jobs/${job.id}` : ""}`);
   return row.gate === "factory"
     ? say(`${head}\nคัดลอกข้อความถัดไปส่งให้โรงงาน${note}`, factoryText(job, s.siteUrl))
-    : say(`${head}\nคัดลอกข้อความถัดไปส่งให้ลูกค้า ส่งของแล้วใส่เลขพัสดุและเปลี่ยนสถานะในหน้างาน${note}`, customerText(job));
+    : say(`${head}\nคัดลอกข้อความถัดไปส่งให้ลูกค้า ส่งของแล้วพิมพ์: สถานะ ${job.code} ส่งแล้ว ส่วนเลขพัสดุใส่ในหน้างาน${note}`, customerText(job));
 }

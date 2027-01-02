@@ -6,6 +6,7 @@ import { after } from "next/server";
 import { notifyApprovals } from "@/lib/approvals/store";
 import { createClient } from "@/lib/supabase/server";
 import type { FactoryJobStatus, JobStatus } from "@/lib/types/database";
+import { CUSTOMER_NOTICE_STATUSES } from "@/lib/constants";
 import { sendStatusNotificationToCustomer } from "@/lib/jobs/notifications";
 import { r2PublicUrl, r2Delete } from "@/lib/storage/r2";
 
@@ -145,8 +146,7 @@ export async function updateJobStatus(jobId: string, status: JobStatus) {
   // → ให้กด "จ่ายแล้ว" เองในหน้าค่าผลิตเมื่อจ่ายโรงงานจริง
 
   // Auto-send LINE notification on meaningful status changes (best-effort, ignore failures)
-  const notifyStatuses: JobStatus[] = ["sent_to_factory", "ready_to_ship", "shipped", "completed"];
-  if (notifyStatuses.includes(status)) {
+  if (CUSTOMER_NOTICE_STATUSES.includes(status)) {
     try {
       await sendStatusNotificationToCustomer(jobId, status);
     } catch {

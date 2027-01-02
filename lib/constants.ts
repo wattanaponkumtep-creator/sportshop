@@ -13,6 +13,9 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   cancelled: "ยกเลิก",
 };
 
+/** เปลี่ยนเป็นสถานะเหล่านี้แล้ว ลูกค้าที่ผูก LINE ไว้จะได้ข้อความ (ทั้งจากเว็บและจาก LINE ของเจ้าของ) */
+export const CUSTOMER_NOTICE_STATUSES: JobStatus[] = ["sent_to_factory", "ready_to_ship", "shipped", "completed"];
+
 export const JOB_STATUS_ORDER: JobStatus[] = [
   "received",
   "designing",

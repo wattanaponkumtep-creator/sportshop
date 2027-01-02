@@ -2,6 +2,9 @@ import "server-only";
 // เชื่อมคิวอนุมัติเข้ากับฐานข้อมูลและ LINE
 import { createServiceClient } from "@/lib/supabase/server";
 import { pushLineMessage } from "@/lib/line/client";
+import { CUSTOMER_NOTICE_STATUSES } from "@/lib/constants";
+import { sendStatusNotificationToCustomer } from "@/lib/jobs/notifications";
+import type { JobStatus } from "@/lib/types/database";
 import { summarizeJobPayments } from "@/lib/jobs/payment-status";
 import { generateText } from "@/lib/ai/generate";
 import type { CeoChat, CeoTurn } from "./ceo";
@@ -197,6 +200,15 @@ export function createStore(): Store {
         spent: [...by].map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount),
       };
     },
+    async statusInfo(jobId) {
+      const job = must(await db.from("jobs").select("sample_status, customer_id").eq("id", jobId).single()) as unknown as { sample_status: string; customer_id: string };
+      const line = must(await db.from("customer_channels").select("id").eq("customer_id", job.customer_id).eq("channel_type", "line_oa").not("external_id", "is", null).limit(1));
+      return { sampleApproved: job.sample_status === "approved", customerLine: (line ?? []).length > 0 };
+    },
+    async setStatus(jobId, from, to) {
+      const rows = must(await db.from("jobs").update({ status: to } as never).eq("id", jobId).eq("status", from as never).select("id"));
+      return (rows ?? []).length > 0;
+    },
     now: () => new Date(),
     siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""),
   };
@@ -270,6 +282,14 @@ export async function notifyApprovals(jobId: string): Promise<void> {
   } catch (e) {
     console.error("[approvals]", e instanceof Error ? e.message : e);
   }
+}
+
+/** หลังเจ้าของเปลี่ยนสถานะจาก LINE ให้เกิดสิ่งเดียวกับที่เปลี่ยนในเว็บ */
+export async function statusChanged(jobId: string, to: string): Promise<void> {
+  if (CUSTOMER_NOTICE_STATUSES.includes(to as JobStatus)) {
+    await sendStatusNotificationToCustomer(jobId, to as JobStatus).catch((e) => console.error("[approvals] status notice", e));
+  }
+  await notifyApprovals(jobId);
 }
 
 /** ส่งประชุมทีมตอนเช้า คืนรายชื่อ LINE ที่ได้รับแล้ว เพื่อไม่ส่งสรุปแบบเดิมซ้ำ */
